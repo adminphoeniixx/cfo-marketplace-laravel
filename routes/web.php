@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountDeletionController;
 use App\Http\Controllers\LegalPageController;
+use App\Http\Controllers\SupportPageController;
 use App\Models\LegalPage;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -31,6 +32,11 @@ Route::permanentRedirect('privacy', '/legal/privacy');
 */
 Route::get('account/delete', [AccountDeletionController::class, 'show'])->name('account.delete');
 Route::permanentRedirect('delete-account', '/account/delete');
+
+// The Support URL App Store Connect asks for: contact details and the FAQ,
+// readable without the app or a token.
+Route::get('support', [SupportPageController::class, 'show'])->name('support');
+Route::permanentRedirect('help', '/support');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Sellers get their own panel; everyone else is marketplace staff.
