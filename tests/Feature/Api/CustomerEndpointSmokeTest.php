@@ -10,6 +10,7 @@ use App\Models\Faq;
 use App\Models\LegalPage;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\PaymentGateway;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductReview;
@@ -48,6 +49,8 @@ beforeEach(function () {
         'services.razorpay.secret' => 'rzp_test_secret',
         'services.razorpay.webhook_secret' => 'whsec_test',
     ]);
+
+    PaymentGateway::where('driver', 'razorpay')->update(['is_active' => true]);
 
     Http::fake([
         'api.razorpay.com/v1/orders' => Http::response([
@@ -410,7 +413,8 @@ function shopperCalls(array $f): array
             'razorpay_payment_id' => 'pay_SMOKE1',
             'razorpay_signature' => hash_hmac('sha256', 'order_SMOKE1|pay_SMOKE1', 'rzp_test_secret'),
         ]],
-        'api.customer.payments.webhook.razorpay' => ['POST', route('api.customer.payments.webhook.razorpay'), []],
+        'api.customer.payments.config' => ['GET', route('api.customer.payments.config'), []],
+        'api.customer.payments.webhook' => ['POST', route('api.customer.payments.webhook', 'razorpay'), []],
 
         // Orders, and everything hanging off one.
         'api.customer.orders.index' => ['GET', route('api.customer.orders.index', ['filter' => 'all']), []],
@@ -539,7 +543,7 @@ function smokeCall(array $f, string $name, string $method, string $url, array $p
         ]);
     }
 
-    if ($name === 'api.customer.payments.webhook.razorpay') {
+    if ($name === 'api.customer.payments.webhook') {
         $body = json_encode([
             'event' => 'payment.captured',
             'payload' => ['payment' => ['entity' => [

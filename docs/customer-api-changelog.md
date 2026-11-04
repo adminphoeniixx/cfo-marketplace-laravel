@@ -15,6 +15,48 @@ step with both.
 
 ---
 
+## 2026-10-31
+
+### Added
+
+- **`GET /payments/config`** (no token). Which payment gateway the admin has
+  switched on: `{ enabled, gateway, name, mode, config }`. `config` carries
+  only what the app may know — Razorpay's publishable `key`, or Cashfree's
+  `environment`. Secrets never appear. **What an app must do:** read it (or
+  the same block below) to decide which SDK to open; do not hardcode Razorpay
+  or its key.
+- **`payment_gateway` on `GET /checkout`.** The same block, so the review
+  screen knows before the shopper taps Place order.
+- **`checkout` on `POST /payments/create-intent`.** Exactly what the
+  gateway's SDK wants, keyed by the response's `gateway`. Razorpay: `key`,
+  `order_id`, `amount` (paise), `currency`, `name`, `description`, `prefill`.
+  Cashfree: `payment_session_id`, `order_id`, `environment`. Also `mode`
+  (`test`/`live`).
+- **Cashfree as a second gateway.** `POST /payments/verify` now also accepts
+  just `{ "order_number": "…" }`; the server asks Cashfree whether the order
+  is paid. `422` on `order_number` means not received yet — retry, or let the
+  webhook settle it.
+- **`POST /payments/webhook/cashfree`**, beside the Razorpay one.
+
+### Changed
+
+- **The gateway is switched in the admin panel**, not the server's
+  environment. At most one is on. Keys are typed into the panel and stored
+  encrypted; Razorpay still falls back to `RAZORPAY_*` env keys, but only
+  when its row is switched on.
+- **`create-intent` asks only for what store credit left.** `amount` (and
+  the amount sent to the gateway) is `grand_total − totals.wallet_amount`.
+  Before this, an order part-paid with credit opened a payment for the whole
+  `grand_total`. **What an app must do:** show `amount` from this response as
+  the figure being charged.
+
+### Unchanged
+
+- The Razorpay flow an app already built still works as is: `key` and
+  `gateway_order_id` stay at the top level of `create-intent`, and `verify`
+  takes the same three `razorpay_*` fields. The webhook URL
+  `/payments/webhook/razorpay` is the same.
+
 ## 2026-10-30
 
 ### Added

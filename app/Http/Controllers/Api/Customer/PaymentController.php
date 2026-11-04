@@ -6,30 +6,41 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\Customer\OrderResource;
 use App\Models\Order;
 use App\Models\Payment;
-use App\Models\Setting;
-use App\Services\Razorpay;
+use App\Services\Payments\PaymentGatewayClient;
+use App\Services\Payments\PaymentGateways;
+use App\Services\Payments\RazorpayClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 /**
- * Taking money.
+ * Taking money, through whichever gateway the panel has switched on.
  *
- * Three endpoints and one rule: an order becomes `paid` only when Razorpay
- * says so, over a signature this server checks. `create-intent` opens the
- * attempt, `verify` settles it from the app's own hands, and the webhook
- * settles it from Razorpay's — the two race each other on a healthy checkout
- * and `Payment::markPaid()` is idempotent precisely because they do.
+ * One rule throughout: an order becomes `paid` only when the gateway says so,
+ * in a way this server checks — a signature for Razorpay, a lookup on
+ * Cashfree's own server. `create-intent` opens the attempt, `verify` settles
+ * it from the app's hands, and the webhook settles it from the gateway's. The
+ * two race each other on a healthy checkout, and `Payment::markPaid()` is
+ * idempotent precisely because they do.
  *
- * Nothing here trusts a client-sent amount, a client-sent status, or a
- * client-sent order id: the figure comes off the order, and the signature
- * decides whether the rest is true.
+ * Nothing here trusts a client-sent amount, status or order id: the figure
+ * comes off the order, and the gateway decides whether the rest is true.
  */
 class PaymentController extends Controller
 {
     use ScopesToCustomer;
+
+    /**
+     * Which gateway is on, for the app to load the right SDK. Open to anybody:
+     * it carries a publishable key at most, never a secret.
+     */
+    public function config(): JsonResponse
+    {
+        return response()->json(['data' => PaymentGateways::forApp()]);
+    }
 
     /**
      * Open a payment for an order that is waiting for one.
@@ -45,87 +56,126 @@ class PaymentController extends Controller
         ]);
 
         $order = $this->findOwnedOrder($request, $data['order_number']);
+        $client = PaymentGateways::active();
 
-        $this->assertPayable($order);
+        $this->assertPayable($order, $client);
 
+        /** @var PaymentGatewayClient $client */
+        $due = $this->amountDue($order);
+
+        $customer = $this->customer($request);
+
+        /*
+        | Reused only when it is the same gateway, the same environment and
+        | the same amount. Switching gateway in the panel, or test keys for
+        | live ones, leaves an old attempt pointing at an account that will
+        | never see this money. An attempt from before modes were recorded is
+        | taken to be in the current one.
+        */
         $payment = $order->payments()
             ->where('status', 'created')
-            ->where('amount', $order->grand_total)
+            ->where('gateway', $client->driver())
+            ->where('amount', $due)
             ->latest('id')
             ->first();
 
-        if (! $payment) {
-            $payment = $this->open($order);
-        }
+        $checkout = $payment && ($payment->meta['mode'] ?? $client->mode()) === $client->mode()
+            ? $client->resume($payment, $order, $customer)
+            : null;
 
-        $customer = $this->customer($request);
+        if ($checkout === null) {
+            $payment = $this->open($order, $client, $due);
+            /** @var array<string, mixed> $checkout */
+            $checkout = $payment->meta['checkout'];
+        }
 
         return response()->json([
             'data' => [
                 'gateway' => $payment->gateway,
-                // The publishable key. The secret never leaves this server.
-                'key' => Razorpay::key(),
+                'mode' => $client->mode(),
+                // Razorpay's publishable key, kept at the top level where the
+                // first app build reads it. Null for a gateway with none.
+                'key' => $client instanceof RazorpayClient ? $client->keyId() : null,
                 'gateway_order_id' => $payment->gateway_order_id,
                 'order_number' => $order->number,
                 'amount' => (float) $payment->amount,
-                // What the checkout widget actually wants, so the app is not
-                // the third place in this system doing the ×100.
-                'amount_in_paise' => Razorpay::toPaise((float) $payment->amount),
+                // Paise, for the gateways that count in it — so the app is
+                // not the third place in this system doing the ×100.
+                'amount_in_paise' => RazorpayClient::toPaise((float) $payment->amount),
                 'currency' => $payment->currency,
-                'name' => Setting::cached('store_name', config('app.name')),
+                'name' => $checkout['name'] ?? null,
                 'description' => "Order {$order->number}",
                 'prefill' => [
                     'name' => $customer->name,
                     'email' => $customer->email,
                     'contact' => $order->phone ?? $customer->phone,
                 ],
+                // Exactly what this gateway's SDK wants to open, passed
+                // straight through. Its shape depends on `gateway`.
+                'checkout' => $checkout,
             ],
         ], 201);
     }
 
     /**
-     * Settle a payment the app has just been handed by the gateway.
+     * Settle a payment the app has just been handed by the gateway's SDK.
      *
-     * The signature is the whole of the security here: anyone can post an
-     * order id and a payment id, and only Razorpay can produce the HMAC over
-     * the pair.
+     * Razorpay hands back three signed strings, which are checked here.
+     * Cashfree hands back nothing signed, so the app sends only the order
+     * number and this server asks Cashfree whether it was paid.
      */
     public function verify(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'razorpay_order_id' => ['required', 'string', 'max:80'],
-            'razorpay_payment_id' => ['required', 'string', 'max:80'],
-            'razorpay_signature' => ['required', 'string', 'max:255'],
+            'order_number' => ['required_without:razorpay_order_id', 'nullable', 'string', 'max:20'],
+            'razorpay_order_id' => ['required_without:order_number', 'nullable', 'string', 'max:80'],
+            'razorpay_payment_id' => ['required_with:razorpay_order_id', 'nullable', 'string', 'max:80'],
+            'razorpay_signature' => ['required_with:razorpay_order_id', 'nullable', 'string', 'max:255'],
         ]);
+
+        $customerId = $this->customer($request)->id;
+        $signed = filled($data['razorpay_order_id'] ?? null);
 
         // Scoped to this shopper's own orders, so one customer cannot settle
         // — or read the state of — another's payment.
-        $payment = Payment::query()
-            ->where('gateway_order_id', $data['razorpay_order_id'])
-            ->whereHas('order', fn ($query) => $query->where('customer_id', $this->customer($request)->id))
-            ->firstOrFail();
+        $payment = $signed
+            ? Payment::query()
+                ->where('gateway', 'razorpay')
+                ->where('gateway_order_id', $data['razorpay_order_id'])
+                ->whereHas('order', fn ($query) => $query->where('customer_id', $customerId))
+                ->firstOrFail()
+            : $this->latestAttempt($request, (string) $data['order_number']);
 
-        $verified = Razorpay::verifyPaymentSignature(
-            $data['razorpay_order_id'],
-            $data['razorpay_payment_id'],
-            $data['razorpay_signature'],
-        );
+        $field = $signed ? 'razorpay_signature' : 'order_number';
 
-        if (! $verified) {
-            $payment->markFailed('Signature did not match.', ['payment_id' => $data['razorpay_payment_id']]);
+        // The gateway the payment was opened through — switched on or not.
+        $client = PaymentGateways::forDriver($payment->gateway);
 
+        if (! $client) {
             throw ValidationException::withMessages([
-                'razorpay_signature' => 'That payment could not be verified.',
+                $field => 'Online payment is not available right now.',
             ]);
         }
 
-        $details = Razorpay::fetchPayment($data['razorpay_payment_id']);
+        if (! $payment->isPaid()) {
+            $result = $client->confirm($payment, $data);
 
-        $payment->markPaid(
-            $data['razorpay_payment_id'],
-            is_string($details['method'] ?? null) ? $details['method'] : null,
-            ['verified_by' => 'app'],
-        );
+            if ($result['status'] === 'failed') {
+                $payment->markFailed($result['reason'], array_filter(['payment_id' => $result['payment_id']]));
+
+                throw ValidationException::withMessages([
+                    $field => $signed ? 'That payment could not be verified.' : ($result['reason'] ?? 'The payment failed.'),
+                ]);
+            }
+
+            if ($result['status'] === 'pending') {
+                throw ValidationException::withMessages([
+                    $field => $result['reason'] ?? 'The payment has not been received yet.',
+                ]);
+            }
+
+            $payment->markPaid((string) $result['payment_id'], $result['method'], ['verified_by' => 'app']);
+        }
 
         return response()->json([
             'data' => new OrderResource($payment->order->fresh()->load(['items', 'events'])),
@@ -133,48 +183,50 @@ class PaymentController extends Controller
     }
 
     /**
-     * Razorpay's own account of what happened.
+     * A gateway's own account of what happened.
      *
-     * Public by necessity — the gateway carries no token — and trusted only
+     * Public by necessity — a gateway carries no token — and trusted only
      * because the body is signed. It is also the path that saves an order when
      * the app dies between paying and telling us, which is exactly when a
      * shopper is angriest.
      */
-    public function razorpayWebhook(Request $request): JsonResponse
+    public function webhook(Request $request, string $gateway): JsonResponse
     {
-        $signature = (string) $request->header('X-Razorpay-Signature', '');
+        $client = PaymentGateways::forDriver($gateway);
+        $event = $client?->parseWebhook($request);
 
-        if (! Razorpay::verifyWebhookSignature($request->getContent(), $signature)) {
-            Log::warning('Razorpay webhook rejected: bad signature.', ['event' => $request->input('event')]);
+        if ($event === null) {
+            Log::warning('Payment webhook rejected: bad signature or no keys.', ['gateway' => $gateway]);
 
             return response()->json(['received' => false], 401);
         }
 
-        $event = (string) $request->input('event');
-        $entity = (array) $request->input('payload.payment.entity', []);
-        $gatewayOrderId = $entity['order_id'] ?? $request->input('payload.order.entity.id');
-
-        $payment = $gatewayOrderId
-            ? Payment::where('gateway_order_id', $gatewayOrderId)->first()
+        $payment = $event['gateway_order_id']
+            ? Payment::where('gateway', $gateway)->where('gateway_order_id', $event['gateway_order_id'])->first()
             : null;
 
         if (! $payment) {
             // Answered 200 on purpose: an event for something this marketplace
-            // has no record of is not a failure Razorpay should retry for days.
-            Log::info('Razorpay webhook for an unknown order.', ['event' => $event, 'order_id' => $gatewayOrderId]);
+            // has no record of is not a failure the gateway should retry for
+            // days.
+            Log::info('Payment webhook for an unknown order.', [
+                'gateway' => $gateway,
+                'event' => $event['event'],
+                'order_id' => $event['gateway_order_id'],
+            ]);
 
             return response()->json(['received' => true]);
         }
 
-        match ($event) {
-            'payment.captured', 'order.paid' => $payment->markPaid(
-                (string) ($entity['id'] ?? $payment->gateway_payment_id ?? 'unknown'),
-                is_string($entity['method'] ?? null) ? $entity['method'] : null,
-                ['settled_by' => 'webhook', 'event' => $event],
+        match ($event['status']) {
+            'paid' => $payment->markPaid(
+                $event['payment_id'] ?? $payment->gateway_payment_id ?? 'unknown',
+                $event['method'],
+                ['settled_by' => 'webhook', 'event' => $event['event']],
             ),
-            'payment.failed' => $payment->markFailed(
-                is_string($entity['error_description'] ?? null) ? $entity['error_description'] : 'Payment failed.',
-                ['settled_by' => 'webhook', 'event' => $event],
+            'failed' => $payment->markFailed(
+                $event['reason'] ?? 'Payment failed.',
+                ['settled_by' => 'webhook', 'event' => $event['event']],
             ),
             default => null,
         };
@@ -183,11 +235,45 @@ class PaymentController extends Controller
     }
 
     /**
+     * What is left to collect once store credit has paid its share. Charging
+     * `grand_total` here would take the credit's part twice.
+     */
+    protected function amountDue(Order $order): float
+    {
+        return round(max((float) $order->grand_total - (float) $order->wallet_amount, 0), 2);
+    }
+
+    /**
+     * The attempt an order-number `verify` is about: the newest one not yet
+     * failed, or the paid one if a webhook got there first.
+     *
      * @throws ValidationException
      */
-    protected function assertPayable(Order $order): void
+    protected function latestAttempt(Request $request, string $number): Payment
     {
-        if (! Razorpay::enabled()) {
+        $order = $this->findOwnedOrder($request, $number);
+
+        $payment = $order->payments()
+            ->whereIn('status', ['created', 'paid'])
+            ->orderByRaw("case when status = 'paid' then 0 else 1 end")
+            ->latest('id')
+            ->first();
+
+        if (! $payment) {
+            throw ValidationException::withMessages([
+                'order_number' => 'No payment has been opened for this order. Call create-intent first.',
+            ]);
+        }
+
+        return $payment;
+    }
+
+    /**
+     * @throws ValidationException
+     */
+    protected function assertPayable(Order $order, ?PaymentGatewayClient $client): void
+    {
+        if ($client === null) {
             // A configuration fact, not the shopper's mistake — but it has to
             // reach them as something the app can show rather than a 500.
             throw ValidationException::withMessages([
@@ -208,17 +294,27 @@ class PaymentController extends Controller
         if (in_array($order->status, ['cancelled', 'refunded'], true)) {
             throw ValidationException::withMessages(['order_number' => 'This order has been cancelled.']);
         }
+
+        if ($this->amountDue($order) <= 0) {
+            throw ValidationException::withMessages(['order_number' => 'Nothing is left to pay on this order.']);
+        }
     }
 
     /**
      * @throws ValidationException
      */
-    protected function open(Order $order): Payment
+    protected function open(Order $order, PaymentGatewayClient $client, float $amount): Payment
     {
+        $customer = $order->customer;
+        // Unique per attempt: Cashfree refuses a second order under an id it
+        // has already seen, and a retry after a failure is a new attempt.
+        $reference = 'order_'.$order->id.'_'.Str::lower(Str::random(8));
+
         try {
-            $gatewayOrder = Razorpay::createOrder($order, (float) $order->grand_total);
+            $opened = $client->createOrder($order, $amount, $customer, $reference);
         } catch (RuntimeException $e) {
-            Log::error('Razorpay order could not be opened.', [
+            Log::error('Payment could not be opened.', [
+                'gateway' => $client->driver(),
                 'order' => $order->number,
                 'error' => $e->getMessage(),
             ]);
@@ -230,12 +326,16 @@ class PaymentController extends Controller
 
         return $order->payments()->create([
             'customer_id' => $order->customer_id,
-            'gateway' => 'razorpay',
-            'gateway_order_id' => $gatewayOrder['id'],
+            'gateway' => $client->driver(),
+            'gateway_order_id' => $opened['gateway_order_id'],
             'status' => 'created',
-            'amount' => (float) $order->grand_total,
+            'amount' => $amount,
             'currency' => $order->currency ?: 'INR',
-            'meta' => ['receipt' => $gatewayOrder['receipt'] ?? null],
+            'meta' => [
+                ...$opened['meta'],
+                'mode' => $client->mode(),
+                'checkout' => $opened['checkout'],
+            ],
         ]);
     }
 }

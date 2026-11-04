@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\Payment;
+use App\Models\PaymentGateway;
 use App\Models\PaymentMethod;
+use App\Services\Payments\PaymentGateways;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -35,7 +38,39 @@ class PaymentMethodController extends Controller
                 'revenue' => (float) ($usage[$method->name]->revenue ?? 0),
             ]);
 
+        PaymentGateways::ensureRows();
+
+        $captured = Payment::query()
+            ->where('status', 'paid')
+            ->selectRaw('gateway, count(*) as total, coalesce(sum(amount), 0) as amount')
+            ->groupBy('gateway')
+            ->get()
+            ->keyBy('gateway');
+
+        $gateways = PaymentGateway::orderBy('position')->get()
+            ->filter(fn (PaymentGateway $gateway) => isset(PaymentGateways::DRIVERS[$gateway->driver]))
+            ->map(fn (PaymentGateway $gateway) => [
+                ...$gateway->only(['id', 'driver', 'name', 'mode', 'is_active', 'connection_error']),
+                // Which fields hold something, never what. There is no shape
+                // of this screen that reads a secret out of the database and
+                // puts it in a page's props.
+                'credentials_set' => $gateway->credentialsSet(),
+                // Complete counts the environment too, so a Razorpay that has
+                // run on RAZORPAY_* keys does not read as unconfigured.
+                'is_complete' => PaymentGateways::isComplete($gateway),
+                'connected_at' => $gateway->connected_at?->toIso8601String(),
+                // What to paste into the gateway's dashboard.
+                'webhook_url' => route('api.customer.payments.webhook', $gateway->driver),
+                'payments_count' => (int) ($captured[$gateway->driver]->total ?? 0),
+                'payments_amount' => (float) ($captured[$gateway->driver]->amount ?? 0),
+            ])
+            ->values();
+
         return Inertia::render('admin/payments/Index', [
+            'gateways' => $gateways,
+            // What each gateway needs told. The form is built from this, so
+            // adding a gateway is a client and a registry entry.
+            'gatewayDrivers' => PaymentGateways::DRIVERS,
             'methods' => $methods,
             // Values sitting on orders that no longer match a configured method.
             'unlisted' => $usage->keys()

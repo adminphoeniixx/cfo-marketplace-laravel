@@ -3,16 +3,17 @@
 use App\Http\Controllers\Admin\AnalyticsController;
 use App\Http\Controllers\Admin\AppContentController;
 use App\Http\Controllers\Admin\AttributeController;
+use App\Http\Controllers\Admin\BroadcastController;
 use App\Http\Controllers\Admin\CancellationController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\CustomerAddressController;
 use App\Http\Controllers\Admin\CustomerController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DeliveryPartnerController;
-use App\Http\Controllers\Admin\BroadcastController;
 use App\Http\Controllers\Admin\InvoiceController;
 use App\Http\Controllers\Admin\NotificationController;
 use App\Http\Controllers\Admin\OrderController;
+use App\Http\Controllers\Admin\PaymentGatewayController;
 use App\Http\Controllers\Admin\PaymentMethodController;
 use App\Http\Controllers\Admin\PayoutController;
 use App\Http\Controllers\Admin\ProductController;
@@ -187,6 +188,17 @@ Route::middleware(['auth', 'verified', 'deny.vendor'])->prefix('admin')->name('a
         Route::put('payments/{payment}', [PaymentMethodController::class, 'update'])->name('payments.update');
         Route::patch('payments/{payment}/toggle', [PaymentMethodController::class, 'toggle'])->name('payments.toggle');
         Route::delete('payments/{payment}', [PaymentMethodController::class, 'destroy'])->name('payments.destroy');
+
+        // Gateways live on the same screen: which one takes the money, and
+        // its keys. Rows are never added or deleted here — a gateway is code.
+        Route::put('payment-gateways/{gateway}', [PaymentGatewayController::class, 'update'])
+            ->name('payment-gateways.update');
+        // Switching one on switches every other one off.
+        Route::patch('payment-gateways/{gateway}/toggle', [PaymentGatewayController::class, 'toggle'])
+            ->name('payment-gateways.toggle');
+        // Charges nothing; only asks the gateway whether the keys are real.
+        Route::post('payment-gateways/{gateway}/test', [PaymentGatewayController::class, 'test'])
+            ->name('payment-gateways.test');
     });
 
     /*

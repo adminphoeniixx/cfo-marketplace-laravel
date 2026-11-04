@@ -12,6 +12,12 @@ defineProps<{
     required?: boolean;
     min?: string | number;
     step?: string | number;
+    /*
+    | Passed to the input itself. Key forms want "off" / "new-password":
+    | without it Chrome fills the admin's own saved login into the first
+    | text + password pair it sees, and an API key field saves an email.
+    */
+    autocomplete?: string;
 }>();
 
 defineEmits<{ 'update:modelValue': [value: string | number] }>();
@@ -46,6 +52,7 @@ defineEmits<{ 'update:modelValue': [value: string | number] }>();
                 :disabled="disabled"
                 :min="min"
                 :step="step"
+                :autocomplete="autocomplete"
                 class="w-full bg-transparent px-2.5 py-1.5 text-[13px] text-[#303030] outline-none placeholder:text-[#8a8a8a] disabled:cursor-not-allowed disabled:opacity-60 dark:text-[#e3e3e3]"
                 @input="
                     $emit(

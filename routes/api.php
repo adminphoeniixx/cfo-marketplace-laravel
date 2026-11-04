@@ -37,6 +37,7 @@ use App\Http\Controllers\Api\Seller\ShippingController;
 use App\Http\Controllers\Api\Seller\TeamController;
 use App\Http\Controllers\Api\Seller\TicketController as SellerTicketController;
 use App\Http\Controllers\Api\Seller\UploadController;
+use App\Services\Payments\PaymentGateways;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -350,12 +351,21 @@ Route::prefix('customer')->name('api.customer.')->group(function () {
         ->middleware('signed')->whereNumber('order')->name('invoices.show');
 
     /*
-    | Razorpay's own account of a payment. Public by necessity — a gateway
-    | carries no token — and believed only because the body is signed. This is
-    | also what saves an order when the app dies between paying and saying so.
+    | Which payment gateway is switched on, for the app to load the right SDK.
+    | Open: it carries a publishable key at most, never a secret.
     */
-    Route::post('payments/webhook/razorpay', [PaymentController::class, 'razorpayWebhook'])
-        ->name('payments.webhook.razorpay');
+    Route::get('payments/config', [PaymentController::class, 'config'])->name('payments.config');
+
+    /*
+    | A gateway's own account of a payment, one path per gateway
+    | (`/payments/webhook/razorpay`, `/payments/webhook/cashfree`). Public by
+    | necessity — a gateway carries no token — and believed only because the
+    | body is signed. This is also what saves an order when the app dies
+    | between paying and saying so.
+    */
+    Route::post('payments/webhook/{gateway}', [PaymentController::class, 'webhook'])
+        ->whereIn('gateway', array_keys(PaymentGateways::DRIVERS))
+        ->name('payments.webhook');
 
     /* ------------------------------------------------------------ getting in */
 

@@ -15,6 +15,7 @@ use App\Models\Customer;
 use App\Models\PaymentMethod;
 use App\Models\Vendor;
 use App\Models\WalletTransaction;
+use App\Services\Payments\PaymentGateways;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -99,6 +100,10 @@ class CheckoutController extends Controller
                 $this->storesRefusingCash($items),
                 $this->cashRefusedByCourier($delivery),
             ),
+            // Which gateway an online method will open, so the review screen
+            // can load the SDK before the shopper taps Place order. Same block
+            // as `GET /payments/config`.
+            'payment_gateway' => PaymentGateways::forApp(),
             /*
             | Store credit the shopper already has.
             |

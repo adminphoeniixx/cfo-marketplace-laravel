@@ -1794,7 +1794,7 @@
                                 "checkout?address_id="
                             ]
                         },
-                        "description": "The review screen. Passing address_id chooses that address and remembers it on the basket, so GET /cart shows the same one. Answers with selected_address, display-ready shipping options (price_label, eta_label, note) and payment methods carrying icon."
+                        "description": "The review screen. Passing address_id chooses that address and remembers it on the basket, so GET /cart shows the same one. Answers with selected_address, display-ready shipping options (price_label, eta_label, note) and payment methods carrying icon. Also carries `payment_gateway` — the same block as GET /payments/config — so the review screen knows which SDK an online method will open."
                     }
                 },
                 {
@@ -2327,6 +2327,31 @@
             "name": "Payments",
             "item": [
                 {
+                    "name": "payments.config",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/customer/payments/config",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "customer",
+                                "payments",
+                                "config"
+                            ]
+                        },
+                        "description": "No token needed. Which payment gateway the admin has switched on: {enabled, gateway, name, mode, config}. `config` holds only what the app may know: Razorpay's publishable `key`, or Cashfree's `environment`. Secrets never appear. `enabled: false` means online orders are settled on placement and no SDK is opened."
+                    }
+                },
+                {
                     "name": "payments.intent",
                     "request": {
                         "method": "POST",
@@ -2361,11 +2386,11 @@
                                 }
                             }
                         },
-                        "description": "Opens a Razorpay order for an order whose `payment_required` is true. Repeating it returns the attempt already open."
+                        "description": "Opens a payment, through whichever gateway the admin panel has switched on, for an order whose `payment_required` is true. Repeating it returns the attempt already open. `gateway` says which SDK to open and `checkout` is exactly what that SDK wants: Razorpay → {key, order_id, amount (paise), currency, name, description, prefill}; Cashfree → {payment_session_id, order_id, environment}. `amount` is what is left after store credit, not `grand_total`."
                     }
                 },
                 {
-                    "name": "payments.verify",
+                    "name": "payments.verify (Razorpay)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -2399,11 +2424,49 @@
                                 }
                             }
                         },
-                        "description": "Settles the payment from what Razorpay Checkout handed the app. A signature that does not match is 422."
+                        "description": "Razorpay: send the three strings Razorpay Checkout handed back. Only believed if razorpay_signature is the HMAC of order_id|payment_id under the key secret."
                     }
                 },
                 {
-                    "name": "payments.webhook.razorpay",
+                    "name": "payments.verify (Cashfree and others)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/customer/payments/verify",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "customer",
+                                "payments",
+                                "verify"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"order_number\": \"1043\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "description": "Cashfree's SDK hands back nothing signed, so send only the order number after the SDK's success callback. The server asks Cashfree whether the order is PAID. `422` on order_number while the payment has not arrived yet (shopper still in the UPI app): retry after a few seconds, or rely on the webhook."
+                    }
+                },
+                {
+                    "name": "payments.webhook (razorpay)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -2446,6 +2509,53 @@
                         "auth": {
                             "type": "noauth"
                         }
+                    }
+                },
+                {
+                    "name": "payments.webhook (cashfree)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "x-webhook-timestamp",
+                                "value": "{{cashfree_webhook_timestamp}}"
+                            },
+                            {
+                                "key": "x-webhook-signature",
+                                "value": "{{cashfree_webhook_signature}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/customer/payments/webhook/cashfree",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "customer",
+                                "payments",
+                                "webhook",
+                                "cashfree"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"type\": \"PAYMENT_SUCCESS_WEBHOOK\",\n  \"data\": {\n    \"order\": {\n      \"order_id\": \"order_184_ab12cd34\"\n    },\n    \"payment\": {\n      \"cf_payment_id\": 123456,\n      \"payment_status\": \"SUCCESS\",\n      \"payment_group\": \"upi\"\n    }\n  }\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "description": "Cashfree calls this, not the app. Signed as base64(HMAC-SHA256(timestamp + raw body, secret key)). Unsigned is 401."
                     }
                 }
             ]

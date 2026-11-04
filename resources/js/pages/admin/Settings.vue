@@ -655,6 +655,7 @@ const destroyPartner = (partner: DeliveryPartner) =>
                     :key="key"
                     v-model="partnerForm.credentials[key]"
                     :label="field.label"
+                    :autocomplete="field.secret ? 'new-password' : 'off'"
                     :type="field.secret ? 'password' : 'text'"
                     :placeholder="
                         alreadySet(key) ? '•••••••• (leave blank to keep)' : ''

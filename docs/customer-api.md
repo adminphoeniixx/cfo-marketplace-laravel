@@ -323,7 +323,8 @@ POST /orders
   it to continue."
 - `payment_method` is a **code from `/reference`**, not free text. The order
   records the label the shopper saw. What happens to `payment_status` next
-  depends on whether a gateway is configured — see [Paying](#paying).
+  depends on whether a gateway is switched on in the admin panel — see
+  [Paying](#paying).
 - One basket across two sellers becomes **one order with two sets of lines**,
   each line carrying its own vendor and its own split between seller and
   marketplace. None of that is in the shopper's response.
@@ -340,44 +341,110 @@ and the seller.
 
 | Method | Path | Tier | |
 |---|---|---|---|
+| GET | `/payments/config` | open | Which gateway is switched on, and its publishable key. |
 | POST | `/payments/create-intent` | customer | Opens a payment for an order that is waiting for one. |
-| POST | `/payments/verify` | customer | Settles it from what the checkout widget handed the app. |
-| POST | `/payments/webhook/razorpay` | signature | Settles it from Razorpay's own account of events. |
+| POST | `/payments/verify` | customer | Settles it from what the gateway's SDK handed the app. |
+| POST | `/payments/webhook/{gateway}` | signature | Settles it from the gateway's own account of events. `razorpay` or `cashfree`. |
 
-**Whether there is a gateway at all is a configuration fact.** With
-`RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` unset, the marketplace behaves as it
-always has: anything but cash on delivery is marked paid the moment it is
-placed. Set them and nothing else changes — except that an online order is
-written `status: pending, payment_status: pending` and waits for a real capture,
-because nothing should be packed against money that has not arrived.
+**Which gateway takes the money is decided in the admin panel**, under
+Payment methods → Payment gateways. Each gateway the code can speak (Razorpay,
+Cashfree) has its keys typed in there, stored encrypted, and **at most one is
+switched on at a time**. Switching takes effect on the next request; no
+deploy, no app release.
 
-Orders carry `payment_required: true` while they are in that state. The flow:
+With **none** switched on the marketplace behaves as it always has: anything
+but cash on delivery is marked paid the moment it is placed. With one on, an
+online order is written `status: pending, payment_status: pending` and waits
+for a real capture, because nothing should be packed against money that has
+not arrived.
+
+### `GET /payments/config`
+
+Open, no token. Call it at app start (or read the same block as
+`payment_gateway` on `GET /checkout`) to know which SDK to load:
+
+```json
+{ "data": { "enabled": true, "gateway": "razorpay", "name": "Razorpay", "mode": "live",
+            "config": { "key": "rzp_live_XXXXXXXX" } } }
+```
+
+```json
+{ "data": { "enabled": true, "gateway": "cashfree", "name": "Cashfree", "mode": "test",
+            "config": { "environment": "SANDBOX" } } }
+```
+
+```json
+{ "data": { "enabled": false, "gateway": null, "name": null, "mode": null, "config": null } }
+```
+
+- **`config` never carries a secret.** Razorpay's key ID is publishable by
+  design; Cashfree's SDK needs no key on the phone at all. Key secrets and
+  webhook secrets never leave the server.
+- Do not cache it for long. An admin can switch gateways at any moment, and
+  `create-intent` always answers with the gateway actually used.
+
+### The flow
+
+Orders carry `payment_required: true` while they are waiting for money.
 
 ```
 POST /orders                     → 201, data.payment_required = true
-POST /payments/create-intent     → 201, { key, gateway_order_id, amount_in_paise, prefill }
-   … open Razorpay Checkout with those …
+POST /payments/create-intent     → 201, { gateway, checkout, amount, … }
+   … open the SDK named by `gateway`, passing `checkout` …
 POST /payments/verify            → 200, the order, now paid
 ```
 
+`create-intent` answers:
+
+```json
+{ "data": {
+    "gateway": "razorpay", "mode": "live",
+    "key": "rzp_live_XXXXXXXX", "gateway_order_id": "order_Nx…",
+    "order_number": "#1043", "amount": 700.0, "amount_in_paise": 70000, "currency": "INR",
+    "name": "CFO Market", "description": "Order #1043",
+    "prefill": { "name": "Priya Nair", "email": "priya@example.com", "contact": "9876543210" },
+    "checkout": { "key": "rzp_live_XXXXXXXX", "order_id": "order_Nx…", "amount": 70000, "currency": "INR",
+                  "name": "CFO Market", "description": "Order #1043", "prefill": { … } } } }
+```
+
+**`checkout` is exactly what that gateway's SDK wants**, so pass it through
+rather than assembling it:
+
+| `gateway` | `checkout` | Then call `verify` with |
+|---|---|---|
+| `razorpay` | `key`, `order_id`, `amount` (paise), `currency`, `name`, `description`, `prefill` → Razorpay Checkout `options` | `razorpay_order_id`, `razorpay_payment_id`, `razorpay_signature` from the success callback |
+| `cashfree` | `payment_session_id`, `order_id`, `environment` (`SANDBOX`/`PRODUCTION`) → Cashfree SDK session | `order_number` only |
+
+- **`amount` is what is left to pay after store credit**, not `grand_total`.
+  An order where credit paid ₹300 of ₹1,000 opens a ₹700 payment.
+- `key` and `gateway_order_id` stay at the top level for builds that read them
+  there. `key` is `null` for a gateway without one (Cashfree).
 - **Repeating `create-intent` on the same unpaid order returns the attempt
   already open**, not a second one. Backing out of the gateway sheet and tapping
-  Pay again is ordinary, not a new order.
-- `verify` is only believed if `razorpay_signature` is the HMAC of
-  `order_id|payment_id` under the key secret. A bad one is `422`, and the
-  attempt is recorded as failed.
-- The webhook is public because a gateway carries no token, and trusted only
-  because the body is signed with `RAZORPAY_WEBHOOK_SECRET`. Unsigned is `401`.
-  It is also what saves an order when the app dies between paying and saying so.
+  Pay again is ordinary, not a new order. If the admin switched gateway in
+  between, the next tap opens the new gateway instead.
+- Razorpay's `verify` is only believed if `razorpay_signature` is the HMAC of
+  `order_id|payment_id` under the key secret. A bad one is `422` on
+  `razorpay_signature`, and the attempt is recorded as failed.
+- Cashfree hands back nothing signed, so `verify` with `order_number` makes
+  the server ask Cashfree whether the order is `PAID`. Still waiting (the
+  shopper is in their UPI app) is a `422` on `order_number` with *"The payment
+  has not been received yet."* — retry after a few seconds, or let the webhook
+  settle it.
+- A payment opened through one gateway still settles through it after an
+  admin switches to another, and its webhook is still believed.
+- The webhooks are public because a gateway carries no token, and trusted only
+  because the body is signed: Razorpay with the webhook secret
+  (`X-Razorpay-Signature`), Cashfree with the secret key
+  (`x-webhook-signature` over `x-webhook-timestamp` + body). Unsigned is `401`.
+  They are also what saves an order when the app dies between paying and
+  saying so. The URL to paste into each gateway's dashboard is shown in the
+  admin panel.
 - **The two settling paths race each other and that is fine.** Capture is
   idempotent: whichever arrives second changes nothing, and a replayed webhook
   writes no second payment event.
-- A paid order carries `transaction_id` — the gateway's payment id, which is the
-  receipt number the payment card shows.
-
-Amounts cross the wire to Razorpay in **paise**, converted server-side.
-`amount_in_paise` is handed to the app already converted so nothing does that
-multiplication twice.
+- A paid order carries `transaction_id`, the gateway's payment id, which is
+  the receipt number the payment card shows.
 
 ---
 

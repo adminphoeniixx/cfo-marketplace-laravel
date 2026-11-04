@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
  * unique and `markPaid()` is a no-op on an already-paid row, a replayed
  * webhook cannot capture twice.
  *
+ * @property array<string, mixed>|null $meta
  * @property Carbon|null $paid_at
  */
 class Payment extends Model

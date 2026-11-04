@@ -17,7 +17,7 @@ use App\Notifications\LowStockReached;
 use App\Notifications\OrderPlaced;
 use App\Services\Eta;
 use App\Services\Notifier;
-use App\Services\Razorpay;
+use App\Services\Payments\PaymentGateways;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -124,9 +124,9 @@ class PlaceOrder
         $payOnDelivery = (bool) ($data['pay_on_delivery'] ?? false);
 
         /*
-        | With a gateway configured, money is not in until Razorpay says it is:
-        | the order is written `pending` and waits for `POST /payments/verify`
-        | or the webhook. With no gateway the marketplace keeps its old
+        | With a gateway switched on in the panel, money is not in until that
+        | gateway says it is: the order is written `pending` and waits for
+        | `POST /payments/verify` or the webhook. With none the marketplace keeps its old
         | behaviour and treats anything but cash on delivery as captured, which
         | is what lets the demo and the test suite run without credentials.
         */
@@ -159,7 +159,7 @@ class PlaceOrder
         */
         $settledByCredit = $remaining <= 0 && $wallet > 0;
 
-        $awaitingPayment = ! $settledByCredit && ! $payOnDelivery && Razorpay::enabled();
+        $awaitingPayment = ! $settledByCredit && ! $payOnDelivery && PaymentGateways::active() !== null;
         $paid = $settledByCredit || (! $payOnDelivery && ! $awaitingPayment);
 
         $addressPayload = $this->addressPayload($address, $customer);

@@ -2,6 +2,7 @@
 
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\PaymentGateway;
 use App\Models\PaymentMethod;
 use Illuminate\Support\Facades\Http;
 
@@ -31,11 +32,16 @@ beforeEach(function () {
 
     PaymentMethod::query()->whereNotIn('code', ['upi', 'cash-on-delivery'])->update(['is_active' => false]);
 
+    // Keys from the environment, the fallback a marketplace that configured
+    // Razorpay before the panel could hold keys still runs on — and the row
+    // switched on, because the panel decides whether a gateway is used.
     config([
         'services.razorpay.key' => 'rzp_test_key',
         'services.razorpay.secret' => 'rzp_test_secret',
         'services.razorpay.webhook_secret' => 'whsec_test',
     ]);
+
+    PaymentGateway::where('driver', 'razorpay')->update(['is_active' => true]);
 
     Http::fake([
         'api.razorpay.com/v1/orders' => Http::response([
@@ -190,7 +196,7 @@ test('the webhook saves an order the app never came back from', function () {
 
     $this->call(
         'POST',
-        route('api.customer.payments.webhook.razorpay'),
+        route('api.customer.payments.webhook', 'razorpay'),
         server: [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_RAZORPAY_SIGNATURE' => hash_hmac('sha256', $body, 'whsec_test'),
@@ -206,7 +212,7 @@ test('an unsigned webhook is believed by nobody', function () {
     $order = payableOrder();
     $this->postJson(route('api.customer.payments.intent'), ['order_number' => $order->number]);
 
-    $this->postJson(route('api.customer.payments.webhook.razorpay'), [
+    $this->postJson(route('api.customer.payments.webhook', 'razorpay'), [
         'event' => 'payment.captured',
         'payload' => ['payment' => ['entity' => ['id' => 'pay_X', 'order_id' => 'order_TESTGATEWAY1']]],
     ])->assertStatus(401);
@@ -228,7 +234,7 @@ test('a replayed webhook does not capture twice', function () {
     foreach (range(1, 3) as $ignored) {
         $this->call(
             'POST',
-            route('api.customer.payments.webhook.razorpay'),
+            route('api.customer.payments.webhook', 'razorpay'),
             server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_RAZORPAY_SIGNATURE' => $signature],
             content: $body,
         )->assertOk();

@@ -36,12 +36,13 @@ return [
     ],
 
     /*
-    | Razorpay, for taking money at checkout.
+    | Razorpay — a fallback only.
     |
-    | Leave the keys unset and the marketplace behaves as it always has: a
-    | non-COD order is marked paid the moment it is placed. Set them and the
-    | order waits for a real capture instead — nothing else has to change,
-    | which is what makes this safe to switch on per environment.
+    | Payment gateways are keyed and switched on in the admin panel (Payment
+    | methods → Payment gateways); see `App\Services\Payments\PaymentGateways`.
+    | These keys are used only when the Razorpay row is switched on there and
+    | its own key fields are blank, so a marketplace configured before the
+    | panel could hold keys keeps working. The timeouts below always apply.
     */
     'razorpay' => [
         'key' => env('RAZORPAY_KEY_ID'),
