@@ -472,6 +472,9 @@ Route::prefix('customer')->name('api.customer.')->group(function () {
         Route::get('reviews', [ReviewController::class, 'mine'])->name('reviews.mine');
         Route::post('products/{product}/reviews', [ReviewController::class, 'store'])->name('reviews.store');
         Route::delete('reviews/{review}', [ReviewController::class, 'destroy'])->name('reviews.destroy');
+        // Flag somebody else's review. Staff decide in /admin/reviews.
+        Route::post('reviews/{review}/report', [ReviewController::class, 'report'])
+            ->whereNumber('review')->middleware('throttle:20,1')->name('reviews.report');
 
         Route::get('notifications', [CustomerNotificationController::class, 'index'])->name('notifications.index');
         Route::get('notifications/unread-count', [CustomerNotificationController::class, 'unreadCount'])->name('notifications.unread');

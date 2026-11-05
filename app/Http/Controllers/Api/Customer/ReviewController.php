@@ -7,8 +7,12 @@ use App\Http\Resources\Customer\ReviewResource;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductReview;
+use App\Models\ReviewReport;
+use App\Notifications\ReviewReported;
+use App\Services\Notifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -110,9 +114,18 @@ class ReviewController extends Controller
             ]);
         }
 
+        $existing = ProductReview::query()
+            ->where('product_id', $model->id)
+            ->where('customer_id', $customer->id)
+            ->first();
+
+        // A review staff took down stays down when its author edits it —
+        // otherwise "edit and save" would undo every moderation decision.
+        $status = $existing?->status === 'hidden' ? 'hidden' : 'published';
+
         $review = ProductReview::updateOrCreate(
             ['product_id' => $model->id, 'customer_id' => $customer->id],
-            $data + ['order_id' => $order->id, 'is_verified' => true, 'status' => 'published'],
+            $data + ['order_id' => $order->id, 'is_verified' => true, 'status' => $status],
         );
 
         $model->refreshRating();
@@ -120,6 +133,65 @@ class ReviewController extends Controller
         return response()->json([
             'data' => new ReviewResource($review->load('customer:id,first_name,last_name')),
         ], 201);
+    }
+
+    /**
+     * Flag somebody else's review for staff to look at.
+     *
+     * Reporting the same review again replaces the earlier reason rather than
+     * adding a second vote, and a report on a review already dealt with
+     * reopens it — the second person may have seen something the first did
+     * not. The review stays up until somebody decides; one shopper's tap is
+     * not a takedown.
+     */
+    public function report(Request $request, int $review): JsonResponse
+    {
+        $customer = $this->customer($request);
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', Rule::in(array_keys(ReviewReport::REASONS))],
+            'details' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        // Only what this shopper can actually see: a hidden review is not
+        // there to report, and saying otherwise would confirm it exists.
+        $model = ProductReview::query()->published()->findOrFail($review);
+
+        if ($model->customer_id === $customer->id) {
+            throw ValidationException::withMessages([
+                'review' => 'This is your own review. You can edit or delete it instead.',
+            ]);
+        }
+
+        $report = ReviewReport::updateOrCreate(
+            ['product_review_id' => $model->id, 'customer_id' => $customer->id],
+            [
+                'reason' => $data['reason'],
+                'details' => $data['details'] ?? null,
+                'status' => 'open',
+                'resolved_by' => null,
+                'resolved_at' => null,
+            ],
+        );
+
+        // Staff hear about the first report on a review, not every repeat of
+        // it — a review that ten people flag is one job, not ten pings.
+        if ($report->wasRecentlyCreated && $model->reports()->where('status', 'open')->count() === 1) {
+            Notifier::send(new ReviewReported($model->load('product:id,name'), $report));
+        }
+
+        return response()->json([
+            'reported' => true,
+            'message' => 'Thanks — our team will take a look at this review.',
+            'data' => [
+                'id' => $report->id,
+                'review_id' => $model->id,
+                'reason' => $report->reason,
+                'details' => $report->details,
+                'status' => $report->status,
+                'created_at' => $report->created_at?->toIso8601String(),
+            ],
+        ], $report->wasRecentlyCreated ? 201 : 200);
     }
 
     public function destroy(Request $request, int $review): JsonResponse

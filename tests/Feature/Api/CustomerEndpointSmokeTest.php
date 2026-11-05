@@ -176,6 +176,16 @@ function shopperFixture(): array
         'status' => 'published',
     ]);
 
+    // Somebody else's, for the report button: nobody reports their own.
+    $theirs = ProductReview::create([
+        'product_id' => $product->id,
+        'customer_id' => Customer::factory()->create()->id,
+        'rating' => 1,
+        'body' => 'Buy from my shop instead.',
+        'is_verified' => true,
+        'status' => 'published',
+    ]);
+
     $cancellation = Cancellation::create([
         'number' => Cancellation::nextNumber(),
         'order_id' => $open->id,
@@ -255,6 +265,7 @@ function shopperFixture(): array
         'unpaid' => $unpaid,
         'payment' => $payment,
         'review' => $review,
+        'their_review' => $theirs,
         'cancellation' => $cancellation,
         'refund' => $refund,
         'notification' => $customer->notifications()->firstOrFail(),
@@ -446,6 +457,9 @@ function shopperCalls(array $f): array
         ], 201],
         'api.customer.reviews.mine' => ['GET', route('api.customer.reviews.mine'), []],
         'api.customer.reviews.destroy' => ['DELETE', route('api.customer.reviews.destroy', $f['review']->id), []],
+        'api.customer.reviews.report' => ['POST', route('api.customer.reviews.report', $f['their_review']->id), [
+            'reason' => 'spam', 'details' => 'Advertising another shop.',
+        ], 201],
 
         // The payments screen: what this shopper saved, and what they are owed.
         'api.customer.payment-methods.index' => ['GET', route('api.customer.payment-methods.index'), []],

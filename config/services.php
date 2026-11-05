@@ -134,6 +134,16 @@ return [
         'country_code' => env('SMS_COUNTRY_CODE', '91'),
         'connect_timeout' => (int) env('SMS_CONNECT_TIMEOUT', 5),
         'timeout' => (int) env('SMS_TIMEOUT', 15),
+
+        /*
+        | One phone number that signs in with a fixed code and is never
+        | texted — for App Store / Play review, whose testers cannot receive
+        | an SMS on our number. Both must be set, and the code must be six
+        | digits, or there is no demo login at all. Pick a number no real
+        | shopper can own: whoever holds the code is that account.
+        */
+        'demo_phone' => env('DEMO_LOGIN_PHONE'),
+        'demo_code' => env('DEMO_LOGIN_CODE'),
     ],
 
     'bunnycdn' => [

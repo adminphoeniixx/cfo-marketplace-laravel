@@ -39,6 +39,13 @@ There is **no SMS provider wired up yet**. `POST /auth/otp` logs the code and,
 outside production, returns it as `debug_code` so the app and the tests can run
 end to end. When a provider is added, that one method changes and nothing else.
 
+**The app-review number.** When the server sets `DEMO_LOGIN_PHONE` and a
+six-digit `DEMO_LOGIN_CODE`, that one number signs in with that fixed code —
+in production too — and is never texted. It goes through the same two calls
+as everybody else (`POST /auth/otp`, then `/auth/otp/verify`), so the app needs
+no special case. `debug_code` is never returned for it. Every other number is
+untouched.
+
 ### Three tiers of access
 
 | Tier | What it means |
@@ -696,8 +703,9 @@ field that says so beats a step that never fills.
 | GET | `/reviews` | What you wrote, and what is still waiting to be rated. |
 | POST | `/products/{id}/reviews` | Buyers of a delivered order only. Rating again edits the first one. |
 | DELETE | `/reviews/{id}` | |
+| POST | `/reviews/{id}/report` | Report somebody else's review — see below. |
 | GET | `/me/summary` | Every count the account screen draws, in one call. |
-| DELETE | `/me` | Closes the account. |
+| DELETE | `/me` | Closes the account and erases the personal details — see below. |
 | GET/PUT | `/notification-preferences` | `push_enabled`, `order_updates`, `deals_price_drops`, `email_marketing`, `sms_order_updates`. |
 | GET/POST | `/payment-methods` | The shopper's **own** saved cards, handles and wallets. |
 | DELETE | `/payment-methods/{id}` | |
@@ -771,12 +779,55 @@ counts as `verified` only where a `gateway_token` came with it — saying
 The first method saved becomes the default. Deleting the default promotes
 another, so checkout never opens on nothing.
 
+### Reporting a review
+
+`POST /reviews/{id}/report` with `{ "reason": "…", "details": "…" }`.
+
+| `reason` | Shown as |
+|---|---|
+| `spam` | Spam or advertising |
+| `offensive` | Offensive or abusive |
+| `fake` | Fake or misleading |
+| `off_topic` | Not about this product |
+| `personal_info` | Shares personal information |
+| `other` | Something else |
+
+`details` is optional free text, up to 1000 characters. The first report is
+`201`; reporting the same review again is `200` and replaces the earlier
+reason — one shopper is one report, however often they tap. `404` when the
+review is hidden or does not exist; `422` on `review` when it is your own
+(edit or delete it instead). Throttled to 20 a minute.
+
+```json
+{
+  "reported": true,
+  "message": "Thanks — our team will take a look at this review.",
+  "data": { "id": 12, "review_id": 40, "reason": "spam", "details": null,
+            "status": "open", "created_at": "2026-11-05T10:12:00+05:30" }
+}
+```
+
+The review stays up until staff decide in the admin panel (**Catalog →
+Reviews**). A removed review drops out of `/products/{id}/reviews` and the
+product's star average; its author still sees it under `GET /reviews`, and
+editing it does not publish it again.
+
 ### Closing an account
 
-`DELETE /me` revokes every token and registered device, releases the email and
-phone so the same person can sign up again, and soft-deletes the row — the
-orders behind it are a seller's sales history as much as the shopper's. An
-order still in flight is a `422`: there is nobody left to deliver to.
+`DELETE /me` closes the account for good:
+
+- every token and registered device is revoked;
+- name, date of birth, gender, photo and password are erased;
+- saved addresses and saved payment methods are deleted, the wishlist and
+  basket emptied;
+- reviews the shopper wrote are deleted and the products' averages recomputed;
+- the email and phone are released so the same person can sign up again — a
+  fresh sign-in with that number is a brand-new, empty account.
+
+The row itself is soft-deleted rather than removed: orders, invoices, refunds,
+store credit and support tickets stay attached to it, because they are a
+seller's and the tax authority's records as much as the shopper's. An order
+still in flight is a `422`: there is nobody left to deliver to.
 
 ### Notification preferences
 

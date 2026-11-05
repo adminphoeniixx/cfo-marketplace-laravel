@@ -8,8 +8,10 @@ use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\CustomerDeviceToken;
 use App\Models\Order;
+use App\Models\Product;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -203,19 +205,48 @@ class ProfileController extends Controller
 
         $suffix = '+deleted-'.$customer->id;
 
-        $customer->forceFill([
-            'status' => 'inactive',
-            // Released, so the same person can sign up again tomorrow. The
-            // unique indexes ignore soft-deleted rows, but the phone has no
-            // such scope, so both are moved out of the way here.
-            'email' => $customer->email ? $customer->email.$suffix : null,
-            'phone' => $customer->phone ? $customer->phone.$suffix : null,
-        ])->save();
+        DB::transaction(function () use ($customer, $suffix) {
+            /*
+            | What only this person needed goes for good: where they live, how
+            | they pay, what they were about to buy, and what they wrote about
+            | products. Orders, invoices, refunds and store credit stay — they
+            | are the seller's and the taxman's records too — attached to a
+            | row that no longer says who it was.
+            */
+            $customer->addresses()->delete();
+            $customer->paymentMethods()->delete();
+            $customer->wishlistItems()->delete();
 
-        $customer->tokens()->delete();
-        CustomerDeviceToken::where('customer_id', $customer->id)->delete();
+            if ($cart = $customer->cart) {
+                $cart->items()->delete();
+                $cart->delete();
+            }
 
-        $customer->delete();
+            $products = $customer->reviews()->pluck('product_id');
+            $customer->reviews()->delete();
+            Product::whereIn('id', $products)->get()->each->refreshRating();
+
+            $customer->forceFill([
+                'status' => 'inactive',
+                'first_name' => 'Deleted',
+                'last_name' => 'account',
+                'date_of_birth' => null,
+                'gender' => null,
+                'avatar_path' => null,
+                'password' => null,
+                'accepts_marketing' => false,
+                // Released, so the same person can sign up again tomorrow. The
+                // unique indexes ignore soft-deleted rows, but the phone has no
+                // such scope, so both are moved out of the way here.
+                'email' => $customer->email ? $customer->email.$suffix : null,
+                'phone' => $customer->phone ? $customer->phone.$suffix : null,
+            ])->save();
+
+            $customer->tokens()->delete();
+            CustomerDeviceToken::where('customer_id', $customer->id)->delete();
+
+            $customer->delete();
+        });
 
         return response()->json([
             'deleted' => true,

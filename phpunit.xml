@@ -35,6 +35,8 @@
         <env name="SMS_DRIVER" value="log"/>
         <env name="MSG91_AUTHKEY" value=""/>
         <env name="SMS_API_KEY" value=""/>
+        <env name="DEMO_LOGIN_PHONE" value=""/>
+        <env name="DEMO_LOGIN_CODE" value=""/>
         <env name="DELHIVERY_API_TOKEN" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>

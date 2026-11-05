@@ -43,18 +43,23 @@ class AccountDeletionController extends Controller
             /*
             | Everything below is `ProfileController@destroy` in words. Each
             | line is something that code does, and nothing it does not: the
-            | account is closed and withdrawn from use rather than erased,
-            | because the orders behind it are somebody else's records too.
+            | personal details are erased, but the account row itself is
+            | closed rather than removed, because the orders behind it are
+            | somebody else's records too.
             */
             'immediate' => [
                 'Every device is signed out, and the sign-in tokens are destroyed.',
                 'Registered devices are forgotten, so no further notifications are sent.',
+                'Your name, date of birth, gender, photo and password are erased.',
+                'Saved addresses and saved payment methods are deleted, and your wishlist and basket are emptied.',
+                'Reviews you wrote are deleted and come off the product pages.',
                 'Your email address and mobile number are released — you can use them to sign up again tomorrow.',
                 'The account is closed. It cannot be signed in to, and it no longer appears to our staff as a shopper.',
             ],
             'kept' => [
                 'Orders, invoices and payment records. Indian tax and company law set how long these are held, and each one is also the seller\'s record of a sale, not only yours.',
                 'They stay attached to the closed account so an invoice remains attributable to the sale it was issued for. Nobody can sign in to that account to reach them.',
+                'Support conversations, so a complaint or a refund that is still being looked into is not lost halfway.',
             ],
             'before' => [
                 'An order still on its way will stop the closure: the account can be closed once every order has arrived, been cancelled or been refunded.',

@@ -180,3 +180,48 @@ test('app config carries the seller link the app used to hardcode', function () 
         ->assertJsonPath('data.seller_onboarding_url', 'https://sell.example.test')
         ->assertJsonPath('data.currency', 'INR');
 });
+
+test('closing the account erases what only the shopper needed', function () {
+    $product = sellableProduct();
+    $this->customer->forceFill([
+        'last_name' => 'Sharma', 'date_of_birth' => '1990-01-01', 'gender' => 'female',
+        'password' => 'a-good-password', 'phone' => '9876543210',
+    ])->save();
+    $this->customer->addresses()->create([
+        'first_name' => 'Priya', 'address_line1' => '12 MG Road', 'city' => 'Pune',
+    ]);
+    $this->customer->wishlistItems()->create(['product_id' => $product->id]);
+    $review = ProductReview::factory()->create([
+        'product_id' => $product->id, 'customer_id' => $this->customer->id, 'rating' => 1,
+    ]);
+    ProductReview::factory()->create(['product_id' => $product->id, 'rating' => 5]);
+    $product->refreshRating();
+    $order = Order::factory()->create(['customer_id' => $this->customer->id, 'status' => 'completed']);
+
+    $this->deleteJson(route('api.customer.me.destroy'))->assertOk();
+
+    $closed = Customer::withTrashed()->find($this->customer->id);
+
+    expect($closed->first_name)->toBe('Deleted')
+        ->and($closed->last_name)->toBe('account')
+        ->and($closed->date_of_birth)->toBeNull()
+        ->and($closed->gender)->toBeNull()
+        ->and($closed->password)->toBeNull()
+        ->and($closed->status)->toBe('inactive')
+        ->and($closed->addresses()->count())->toBe(0)
+        ->and($closed->wishlistItems()->count())->toBe(0)
+        ->and(ProductReview::find($review->id))->toBeNull()
+        // The one-star review is off the product's average too.
+        ->and((float) $product->fresh()->rating)->toBe(5.0)
+        // The order is the seller's record as much as the shopper's.
+        ->and(Order::find($order->id)->customer_id)->toBe($this->customer->id);
+
+    // The number is free again: signing in with it is a brand-new account.
+    $code = $this->postJson(route('api.customer.auth.otp'), ['phone' => '9876543210'])->json('debug_code');
+    $this->withHeaders(['Authorization' => ''])
+        ->postJson(route('api.customer.auth.otp.verify'), [
+            'phone' => '9876543210', 'code' => $code, 'device_name' => 'Pixel 8',
+        ])->assertOk();
+
+    expect(Customer::where('phone', '9876543210')->sole()->id)->not->toBe($this->customer->id);
+});

@@ -233,3 +233,56 @@ test('the template variable is whatever the template calls it', function () {
     // so the name is configuration, not a constant.
     Http::assertSent(fn ($request) => isset($request['var1']));
 });
+
+/*
+| The app-review login: one number, one fixed code, never texted — because a
+| tester in Cupertino cannot receive an SMS sent to an Indian number.
+*/
+
+test('the review number signs in with its fixed code, even in production', function () {
+    config([
+        'services.sms.demo_phone' => '9000000001',
+        'services.sms.demo_code' => '482913',
+        // A real provider, which the review number must never reach.
+        'services.sms.driver' => 'http',
+        'services.sms.key' => 'live-key',
+    ]);
+    app()->detectEnvironment(fn () => 'production');
+    Http::fake();
+
+    $this->postJson(route('api.customer.auth.otp'), ['phone' => '+91 90000 00001'])
+        ->assertOk()
+        ->assertJsonPath('sent', true)
+        // The reviewer already has it; it is never echoed back.
+        ->assertJsonPath('debug_code', null);
+
+    Http::assertNothingSent();
+
+    $this->postJson(route('api.customer.auth.otp.verify'), [
+        'phone' => '9000000001', 'code' => '482913', 'device_name' => 'App Review iPhone',
+    ])->assertOk()->assertJsonStructure(['token', 'customer']);
+});
+
+test('the fixed code opens the review number and nothing else', function () {
+    config(['services.sms.demo_phone' => '9000000001', 'services.sms.demo_code' => '482913']);
+
+    $this->postJson(route('api.customer.auth.otp'), ['phone' => '9876543210'])->assertOk();
+
+    $this->postJson(route('api.customer.auth.otp.verify'), [
+        'phone' => '9876543210', 'code' => '482913', 'device_name' => 'Pixel 8',
+    ])->assertStatus(422)->assertJsonValidationErrors('code');
+});
+
+test('a half-configured demo login is no demo login', function (?string $phone, ?string $code) {
+    config(['services.sms.demo_phone' => $phone, 'services.sms.demo_code' => $code]);
+
+    $issued = $this->postJson(route('api.customer.auth.otp'), ['phone' => '9000000001'])->assertOk();
+
+    // A random code went out instead, which is the ordinary path.
+    expect($issued->json('debug_code'))->toBeString()->not->toBe($code);
+})->with([
+    'no code' => ['9000000001', null],
+    'no phone' => [null, '482913'],
+    'short code' => ['9000000001', '1234'],
+    'empty code' => ['9000000001', ''],
+]);

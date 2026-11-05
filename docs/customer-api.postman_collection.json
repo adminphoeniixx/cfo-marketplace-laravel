@@ -512,6 +512,45 @@
                     }
                 },
                 {
+                    "name": "reviews.report",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/customer/reviews/{review}/report",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "customer",
+                                "reviews",
+                                "{review}",
+                                "report"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"reason\": \"spam\",\n  \"details\": \"Advertising another shop.\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "description": "Report somebody else's review. reason: spam | offensive | fake | off_topic | personal_info | other. details optional (max 1000). 201 first time, 200 when re-reporting (replaces the reason). 404 if the review is hidden or missing; 422 on your own review."
+                    }
+                },
+                {
                     "name": "reviews.mine",
                     "request": {
                         "method": "GET",

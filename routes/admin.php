@@ -18,6 +18,7 @@ use App\Http\Controllers\Admin\PaymentMethodController;
 use App\Http\Controllers\Admin\PayoutController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\RefundController;
+use App\Http\Controllers\Admin\ReviewController;
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\SearchController;
 use App\Http\Controllers\Admin\SettingController;
@@ -71,6 +72,13 @@ Route::middleware(['auth', 'verified', 'deny.vendor'])->prefix('admin')->name('a
     Route::middleware('role.can:products')->group(function () {
         Route::post('products/bulk', [ProductController::class, 'bulk'])->name('products.bulk');
         Route::resource('products', ProductController::class);
+
+        // Reviews shoppers reported from the app. Catalogue work, so it rides
+        // on `products` rather than a section of its own.
+        Route::get('reviews', [ReviewController::class, 'index'])->name('reviews.index');
+        Route::patch('reviews/{review}/hide', [ReviewController::class, 'hide'])->name('reviews.hide');
+        Route::patch('reviews/{review}/restore', [ReviewController::class, 'restore'])->name('reviews.restore');
+        Route::patch('reviews/{review}/dismiss', [ReviewController::class, 'dismiss'])->name('reviews.dismiss');
     });
 
     /*

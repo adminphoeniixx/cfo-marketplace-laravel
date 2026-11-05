@@ -15,6 +15,33 @@ step with both.
 
 ---
 
+## 2026-11-05
+
+### Added
+
+- **`POST /reviews/{id}/report`** — `{ reason, details }`. `reason` is one of
+  `spam`, `offensive`, `fake`, `off_topic`, `personal_info`, `other`;
+  `details` optional, ≤ 1000 chars. `201` on the first report, `200` on a
+  repeat (replaces the reason), `404` for a hidden or missing review, `422`
+  on your own. **What an app must do:** point the existing Report sheet at
+  this endpoint and send one of those six keys; until this deploy it 404'd.
+- **App-review login.** With `DEMO_LOGIN_PHONE` + `DEMO_LOGIN_CODE` set on the
+  server, that number signs in with that fixed code through the normal
+  `/auth/otp` → `/auth/otp/verify` pair, in production, without an SMS.
+  **What an app must do:** nothing.
+
+### Changed
+
+- **`DELETE /me` now erases personal data**, not only the sign-in: name, date
+  of birth, gender, photo, password, saved addresses, saved payment methods,
+  wishlist, basket and the shopper's own reviews. Orders, invoices and
+  tickets are kept. Same request, same response. **What an app must do:**
+  nothing; the confirm screen may now say the data is deleted.
+- A review staff removed stays removed when its author edits it
+  (`POST /products/{id}/reviews` no longer republishes it).
+
+---
+
 ## 2026-10-31
 
 ### Added

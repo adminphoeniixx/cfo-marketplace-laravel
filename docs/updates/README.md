@@ -4,6 +4,7 @@ One file per day's change. Each file says what changed, who has to act, and what
 
 | Date | What | Who acts |
 |---|---|---|
+| [5 Nov 2026](2026-11-05.md) | Report a review (`POST /reviews/{id}/report`) + admin moderation; app-review demo login; `DELETE /me` erases personal data | Customer app, admin, whoever runs Dokploy |
 | [31 Oct 2026](2026-10-31.md) | Payment gateways (Razorpay, Cashfree) switched and keyed from the admin panel; `GET /payments/config` | Customer app, admin |
 | [30 Oct 2026](2026-10-30.md) | State and city pickers: `GET /states`, `GET /cities?state=` | Customer app |
 | [29 Oct 2026](2026-10-29.md) | Seller sets the cost, marketplace sets the price | Seller app (breaking), customer app (small) |

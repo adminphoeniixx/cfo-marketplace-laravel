@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\Cancellation;
 use App\Models\Order;
 use App\Models\Product;
+use App\Models\ProductReview;
 use App\Models\Refund;
 use App\Models\Vendor;
 use App\Support\Roles;
@@ -150,6 +151,7 @@ class HandleInertiaRequests extends Middleware
             'pending_cancellations' => Cancellation::where('status', 'pending')->count(),
             'pending_refunds' => Refund::where('status', 'pending')->count(),
             'pending_vendors' => Vendor::where('status', 'pending')->count(),
+            'reported_reviews' => ProductReview::whereHas('reports', fn ($query) => $query->where('status', 'open'))->count(),
         ];
     }
 }

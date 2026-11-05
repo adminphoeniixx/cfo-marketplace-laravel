@@ -52,7 +52,8 @@ class AuthController extends Controller
         ]);
 
         $phone = $this->normalisePhone($data['phone']);
-        $code = (string) random_int(100000, 999999);
+        $demoCode = $this->demoCodeFor($phone);
+        $code = $demoCode ?? (string) random_int(100000, 999999);
 
         Cache::put($this->codeKey($phone), ['code' => Hash::make($code), 'attempts' => 0], self::CODE_TTL);
 
@@ -60,7 +61,10 @@ class AuthController extends Controller
         // that says "we could not text you" tells someone probing for
         // registered numbers more than it tells the shopper. The failure is
         // logged for the people who can act on it.
-        $sent = Sms::sendCode($phone, $code, self::CODE_TTL);
+        //
+        // The review number is never texted: its code is fixed and the
+        // reviewer already has it.
+        $sent = $demoCode !== null ? true : Sms::sendCode($phone, $code, self::CODE_TTL);
 
         return response()->json([
             'sent' => true,
@@ -68,7 +72,7 @@ class AuthController extends Controller
             'expires_in' => self::CODE_TTL,
             // Never in production, and never once a provider is wired up: a
             // code in the response would make the whole exercise pointless.
-            'debug_code' => app()->environment('production') || Sms::enabled() ? null : $code,
+            'debug_code' => app()->environment('production') || Sms::enabled() || $demoCode !== null ? null : $code,
         ]);
     }
 
@@ -305,6 +309,25 @@ class AuthController extends Controller
         $digits = preg_replace('/\D+/', '', $phone) ?? '';
 
         return mb_substr($digits, -10);
+    }
+
+    /**
+     * The fixed code for the app-review number, or null for everybody else.
+     *
+     * Off unless both `DEMO_LOGIN_PHONE` and a six-digit `DEMO_LOGIN_CODE`
+     * are set, so a half-configured server has no back door rather than one
+     * with an empty or guessable code.
+     */
+    protected function demoCodeFor(string $phone): ?string
+    {
+        $demoPhone = $this->normalisePhone((string) config('services.sms.demo_phone'));
+        $demoCode = (string) config('services.sms.demo_code');
+
+        if (strlen($demoPhone) !== 10 || ! preg_match('/^\d{6}$/', $demoCode)) {
+            return null;
+        }
+
+        return hash_equals($demoPhone, $phone) ? $demoCode : null;
     }
 
     protected function codeKey(string $phone): string
