@@ -34,12 +34,19 @@ class PaymentController extends Controller
     use ScopesToCustomer;
 
     /**
-     * Which gateway is on, for the app to load the right SDK. Open to anybody:
-     * it carries a publishable key at most, never a secret.
+     * Which gateway is on, for the app to load the right SDK, and every way to
+     * pay with the flow each one leads to. Open to anybody: it carries a
+     * publishable key at most, never a secret.
+     *
+     * `methods` is not checked against a basket. Whether this basket and this
+     * pincode take cash is answered by `GET /checkout`.
      */
     public function config(): JsonResponse
     {
-        return response()->json(['data' => PaymentGateways::forApp()]);
+        return response()->json(['data' => [
+            ...PaymentGateways::forApp(),
+            'methods' => CheckoutController::paymentMethods(),
+        ]]);
     }
 
     /**
@@ -52,10 +59,14 @@ class PaymentController extends Controller
     public function createIntent(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'order_number' => ['required', 'string', 'max:20'],
+            'order_number' => ['required_without:order_id', 'nullable', 'string', 'max:20'],
+            'order_id' => ['required_without:order_number', 'nullable', 'integer'],
+        ], [
+            'order_number.required_without' => 'Send order_number (the order\'s number, such as 1043) or order_id.',
+            'order_id.required_without' => 'Send order_number (the order\'s number, such as 1043) or order_id.',
         ]);
 
-        $order = $this->findOwnedOrder($request, $data['order_number']);
+        $order = $this->orderFrom($request, $data);
         $client = PaymentGateways::active();
 
         $this->assertPayable($order, $client);
@@ -127,8 +138,9 @@ class PaymentController extends Controller
     public function verify(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'order_number' => ['required_without:razorpay_order_id', 'nullable', 'string', 'max:20'],
-            'razorpay_order_id' => ['required_without:order_number', 'nullable', 'string', 'max:80'],
+            'order_number' => ['required_without_all:razorpay_order_id,order_id', 'nullable', 'string', 'max:20'],
+            'order_id' => ['nullable', 'integer'],
+            'razorpay_order_id' => ['required_without_all:order_number,order_id', 'nullable', 'string', 'max:80'],
             'razorpay_payment_id' => ['required_with:razorpay_order_id', 'nullable', 'string', 'max:80'],
             'razorpay_signature' => ['required_with:razorpay_order_id', 'nullable', 'string', 'max:255'],
         ]);
@@ -144,7 +156,7 @@ class PaymentController extends Controller
                 ->where('gateway_order_id', $data['razorpay_order_id'])
                 ->whereHas('order', fn ($query) => $query->where('customer_id', $customerId))
                 ->firstOrFail()
-            : $this->latestAttempt($request, (string) $data['order_number']);
+            : $this->latestAttempt($this->orderFrom($request, $data));
 
         $field = $signed ? 'razorpay_signature' : 'order_number';
 
@@ -244,15 +256,31 @@ class PaymentController extends Controller
     }
 
     /**
+     * The shopper's own order, by `order_number` (with or without the `#`)
+     * or, failing that, by `order_id`. The number wins when both are sent.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function orderFrom(Request $request, array $data): Order
+    {
+        if (filled($data['order_number'] ?? null)) {
+            return $this->findOwnedOrder($request, (string) $data['order_number']);
+        }
+
+        return $this->customerOrders($request)
+            ->with(['items', 'events'])
+            ->whereKey((int) $data['order_id'])
+            ->firstOrFail();
+    }
+
+    /**
      * The attempt an order-number `verify` is about: the newest one not yet
      * failed, or the paid one if a webhook got there first.
      *
      * @throws ValidationException
      */
-    protected function latestAttempt(Request $request, string $number): Payment
+    protected function latestAttempt(Order $order): Payment
     {
-        $order = $this->findOwnedOrder($request, $number);
-
         $payment = $order->payments()
             ->whereIn('status', ['created', 'paid'])
             ->orderByRaw("case when status = 'paid' then 0 else 1 end")

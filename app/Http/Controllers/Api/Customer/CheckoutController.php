@@ -255,6 +255,18 @@ class CheckoutController extends Controller
      * and `is_pay_on_delivery` saves the app from matching on code spellings
      * to know whether to open a gateway.
      *
+     * `flow` says what placing an order with this method leads to, so the app
+     * reads one field instead of combining two:
+     *  - `cod`: place the order and stop; the courier collects the cash.
+     *  - `gateway`: place the order, then `create-intent` and open the SDK
+     *    named in `gateway`.
+     *  - `none`: no gateway is switched on, so the order is settled the moment
+     *    it is placed and nothing opens. This is the legacy behaviour.
+     *
+     * `gateway` is the driver an online method will open, and null for cash or
+     * when no gateway is on. It matches what `PlaceOrder` decides, because both
+     * ask `PaymentGateways` which client is live.
+     *
      * @param  list<string>  $refusingCash  Stores in this basket that will not
      *                                      handle cash, by name.
      * @param  string|null  $courierRefusesCash  Why the courier will not
@@ -264,8 +276,10 @@ class CheckoutController extends Controller
      */
     public static function paymentMethods(array $refusingCash = [], ?string $courierRefusesCash = null): array
     {
+        $gateway = PaymentGateways::forApp()['gateway'];
+
         return PaymentMethod::active()->orderBy('position')->get()
-            ->map(function (PaymentMethod $method) use ($refusingCash, $courierRefusesCash) {
+            ->map(function (PaymentMethod $method) use ($refusingCash, $courierRefusesCash, $gateway) {
                 $isCash = PaymentMethod::isPayOnDelivery($method->code);
                 // Greyed out rather than missing: an option that vanishes
                 // reads as a bug, where one with a reason beside it reads as
@@ -278,6 +292,12 @@ class CheckoutController extends Controller
                     'description' => $method->description,
                     'icon' => $method->glyph(),
                     'is_pay_on_delivery' => $isCash,
+                    'flow' => match (true) {
+                        $isCash => 'cod',
+                        $gateway !== null => 'gateway',
+                        default => 'none',
+                    },
+                    'gateway' => $isCash ? null : $gateway,
                     'is_available' => ! $blocked,
                     'unavailable_reason' => match (true) {
                         ! $blocked => null,

@@ -15,6 +15,51 @@ step with both.
 
 ---
 
+## 2026-12-08
+
+### Added
+
+- **`flow` and `gateway` on every payment method**, on `GET /checkout`,
+  `GET /reference` and `GET /payments/config`. `flow` is `cod` (place the order
+  and stop), `gateway` (place it, then `create-intent` and open the SDK named
+  in `gateway`) or `none` (no gateway on; the order is marked paid on
+  placement). **What an app must do:** branch on `flow` after `POST /orders`
+  instead of combining `is_pay_on_delivery` with `payment_gateway.enabled`.
+  The old fields stay.
+- **`methods` on `GET /payments/config`.** The payment methods, with `flow`,
+  in the same shape as checkout. Not checked against a basket; checkout still
+  decides whether cash is allowed. **What an app must do:** nothing, unless it
+  wants the list before there is a basket.
+- **`order_id` on `POST /payments/create-intent` and `POST /payments/verify`**,
+  as well as `order_number`. Sending only `order_id` used to be `422` *"The
+  order number field is required."* **What an app must do:** nothing; either
+  now works.
+- **`has_pending_cancellation` on orders.** `true` while a cancellation the
+  shopper asked for waits for the seller. **What an app must do:** show
+  "Cancellation requested" from this flag. `status` does not change until the
+  seller approves.
+
+### Fixed
+
+- **A real Razorpay payment could be refused as "That payment could not be
+  verified."** when the app passed back a wrong or missing
+  `razorpay_signature`. The server now asks Razorpay for the order's payments
+  before refusing, and settles the order if one was captured for the full
+  amount. An authorised payment is `422` *"The payment has not been received
+  yet."* instead of a failure. Razorpay can also be settled with just
+  `order_number` / `order_id`, like Cashfree. **What an app must do:** pass
+  `checkout` to Razorpay Checkout unchanged (its `order_id` above all), and
+  retry `verify` after a few seconds on *"not received yet"*.
+- **Cancelling twice opened two requests for the same goods.** Each tap on
+  Cancel made another pending cancellation, and `can_cancel` stayed `true`.
+  Units already in a pending cancellation are now held: omitting `items` asks
+  only for what is left, `can_cancel` turns `false` once nothing is left, and
+  asking again is `422` on `order` with *"A cancellation for this order is
+  already waiting for the seller."* **What an app must do:** show that
+  message; hide the button when `can_cancel` is `false`.
+
+---
+
 ## 2026-11-05
 
 ### Added

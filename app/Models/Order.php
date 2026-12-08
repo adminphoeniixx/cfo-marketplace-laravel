@@ -113,6 +113,47 @@ class Order extends Model
     }
 
     /**
+     * Units on each line already named in a cancellation nobody has answered
+     * yet, keyed by order item id.
+     *
+     * A unit asked for once is not available to ask for again. Without this a
+     * shopper tapping Cancel twice opened two requests for the same goods.
+     *
+     * @return array<int, int>
+     */
+    public function pendingCancellationQuantities(): array
+    {
+        return CancellationItem::query()
+            ->whereHas('cancellation', fn ($query) => $query
+                ->where('order_id', $this->id)
+                ->where('status', 'pending'))
+            ->selectRaw('order_item_id, sum(quantity) as total')
+            ->groupBy('order_item_id')
+            ->pluck('total', 'order_item_id')
+            ->map(fn ($total) => (int) $total)
+            ->all();
+    }
+
+    /**
+     * Units on each line a shopper could still ask to cancel: what is live on
+     * the line less what a pending cancellation already covers.
+     *
+     * @param  array<int, int>|null  $pending  From `pendingCancellationQuantities()`,
+     *                                         when the caller already has it.
+     * @return array<int, int>
+     */
+    public function quantitiesLeftToCancel(?array $pending = null): array
+    {
+        $pending ??= $this->pendingCancellationQuantities();
+
+        return $this->items
+            ->mapWithKeys(fn (OrderItem $item) => [
+                $item->id => max(0, (int) $item->quantity_available - ($pending[$item->id] ?? 0)),
+            ])
+            ->all();
+    }
+
+    /**
      * @return HasMany<Refund, $this>
      */
     public function refunds(): HasMany

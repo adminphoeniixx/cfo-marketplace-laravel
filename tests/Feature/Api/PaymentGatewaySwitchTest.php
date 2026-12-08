@@ -75,11 +75,18 @@ function onlineOrder(array $extra = []): Order
 }
 
 test('with every gateway off, the app is told online payment is off', function () {
-    $this->getJson(route('api.customer.payments.config'))
+    $response = $this->getJson(route('api.customer.payments.config'))
         ->assertOk()
-        ->assertExactJson(['data' => [
-            'enabled' => false, 'gateway' => null, 'name' => null, 'mode' => null, 'config' => null,
-        ]]);
+        ->assertJsonPath('data.enabled', false)
+        ->assertJsonPath('data.gateway', null)
+        ->assertJsonPath('data.config', null);
+
+    // Each method says what placing an order with it leads to.
+    $flows = collect($response->json('data.methods'))->mapWithKeys(fn ($m) => [$m['code'] => [$m['flow'], $m['gateway']]]);
+    expect($flows->all())->toBe([
+        'upi' => ['none', null],
+        'cash-on-delivery' => ['cod', null],
+    ]);
 
     // And an online order is settled on placement, as before.
     expect(onlineOrder()->payment_status)->toBe('paid');
@@ -100,6 +107,26 @@ test('the app is told the gateway and its publishable key, never a secret', func
 
     $this->getJson(route('api.customer.checkout'))
         ->assertJsonPath('payment_gateway.gateway', 'razorpay');
+});
+
+test('each payment method names the flow and gateway it leads to', function () {
+    switchOn($this->cashfree);
+
+    $byCode = fn ($methods) => collect($methods)->keyBy('code');
+
+    $config = $byCode($this->getJson(route('api.customer.payments.config'))->assertOk()->json('data.methods'));
+    expect($config['upi']['flow'])->toBe('gateway')
+        ->and($config['upi']['gateway'])->toBe('cashfree')
+        ->and($config['cash-on-delivery']['flow'])->toBe('cod')
+        ->and($config['cash-on-delivery']['gateway'])->toBeNull();
+
+    // The checkout screen carries the same fields.
+    $checkout = $byCode($this->getJson(route('api.customer.checkout'))->assertOk()->json('payment_methods'));
+    expect($checkout['upi']['flow'])->toBe('gateway')
+        ->and($checkout['upi']['gateway'])->toBe('cashfree');
+
+    // And the order placed with it really does wait for that gateway.
+    expect(onlineOrder()->payment_status)->toBe('pending');
 });
 
 test('a gateway switched on with no keys counts as off', function () {

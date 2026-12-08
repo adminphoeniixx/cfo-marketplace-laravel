@@ -1833,7 +1833,7 @@
                                 "checkout?address_id="
                             ]
                         },
-                        "description": "The review screen. Passing address_id chooses that address and remembers it on the basket, so GET /cart shows the same one. Answers with selected_address, display-ready shipping options (price_label, eta_label, note) and payment methods carrying icon. Also carries `payment_gateway` — the same block as GET /payments/config — so the review screen knows which SDK an online method will open."
+                        "description": "The review screen. Passing address_id chooses that address and remembers it on the basket, so GET /cart shows the same one. Answers with selected_address, display-ready shipping options (price_label, eta_label, note) and payment methods carrying icon, `flow` and `gateway`. Also carries `payment_gateway` — the same block as GET /payments/config — so the review screen knows which SDK an online method will open."
                     }
                 },
                 {
@@ -2166,7 +2166,8 @@
                                     "language": "json"
                                 }
                             }
-                        }
+                        },
+                        "description": "{order} is the order `number` without the # (1043), not its `id`. `reason` is a key from GET /reference `cancellation_reasons`, not the label. Omit `items` to ask for everything not already asked for. This opens a request the seller approves; the order keeps its status until then. The order then shows `has_pending_cancellation: true`, and `can_cancel` turns false once every unit is covered. Asking again with nothing left is 422 on `order`."
                     }
                 },
                 {
@@ -2387,7 +2388,7 @@
                                 "config"
                             ]
                         },
-                        "description": "No token needed. Which payment gateway the admin has switched on: {enabled, gateway, name, mode, config}. `config` holds only what the app may know: Razorpay's publishable `key`, or Cashfree's `environment`. Secrets never appear. `enabled: false` means online orders are settled on placement and no SDK is opened."
+                        "description": "No token needed. Which payment gateway the admin has switched on: {enabled, gateway, name, mode, config}. `config` holds only what the app may know: Razorpay's publishable `key`, or Cashfree's `environment`. Secrets never appear. `enabled: false` means online orders are settled on placement and no SDK is opened. Also `methods`: every active payment method with `flow` (`cod` = place the order and stop; `gateway` = place it, then create-intent and open the SDK named in `gateway`; `none` = no gateway on, settled on placement) and `gateway`. Not checked against a basket; GET /checkout says whether cash is allowed for this basket and pincode."
                     }
                 },
                 {
@@ -2425,7 +2426,7 @@
                                 }
                             }
                         },
-                        "description": "Opens a payment, through whichever gateway the admin panel has switched on, for an order whose `payment_required` is true. Repeating it returns the attempt already open. `gateway` says which SDK to open and `checkout` is exactly what that SDK wants: Razorpay → {key, order_id, amount (paise), currency, name, description, prefill}; Cashfree → {payment_session_id, order_id, environment}. `amount` is what is left after store credit, not `grand_total`."
+                        "description": "Opens a payment, through whichever gateway the admin panel has switched on, for an order whose `payment_required` is true. Repeating it returns the attempt already open. `gateway` says which SDK to open and `checkout` is exactly what that SDK wants: Razorpay → {key, order_id, amount (paise), currency, name, description, prefill}; Cashfree → {payment_session_id, order_id, environment}. `amount` is what is left after store credit, not `grand_total`. Send `order_number` (1043, with or without #) or `order_id` (the order's `id`); the number wins when both are sent."
                     }
                 },
                 {
@@ -2463,11 +2464,11 @@
                                 }
                             }
                         },
-                        "description": "Razorpay: send the three strings Razorpay Checkout handed back. Only believed if razorpay_signature is the HMAC of order_id|payment_id under the key secret."
+                        "description": "Razorpay: send the three strings Razorpay Checkout handed back. Believed straight away if razorpay_signature is the HMAC of order_id|payment_id under the key secret. If it is missing or does not match, the server asks Razorpay for this order's payments and settles it if one was captured for the full amount; an authorised payment is `422` 'not received yet' (retry), and only a payment Razorpay cannot back is a failure."
                     }
                 },
                 {
-                    "name": "payments.verify (Cashfree and others)",
+                    "name": "payments.verify (by order number)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -2501,7 +2502,7 @@
                                 }
                             }
                         },
-                        "description": "Cashfree's SDK hands back nothing signed, so send only the order number after the SDK's success callback. The server asks Cashfree whether the order is PAID. `422` on order_number while the payment has not arrived yet (shopper still in the UPI app): retry after a few seconds, or rely on the webhook."
+                        "description": "Works for every gateway. Send `order_number` or `order_id` after the SDK's success callback; the server asks the gateway (Cashfree, or Razorpay) whether the order is paid. Cashfree hands back nothing signed, so this is its only path. `422` on order_number while the payment has not arrived yet (shopper still in the UPI app): retry after a few seconds, or rely on the webhook."
                     }
                 },
                 {

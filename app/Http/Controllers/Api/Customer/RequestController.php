@@ -73,14 +73,28 @@ class RequestController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:1'],
         ]);
 
-        // No items named means the whole order, which is what the app sends
-        // when the shopper taps Cancel from the list.
-        $rows = $data['items'] ?? $model->items->map(fn ($item) => [
-            'order_item_id' => $item->id,
-            'quantity' => $item->quantity_available,
-        ])->all();
+        $cancellation = DB::transaction(function () use ($model, $data) {
+            /*
+            | Locked so two taps in the same second cannot both see the goods
+            | as free and open two requests for them. What a pending request
+            | already covers is not on offer again.
+            */
+            Order::whereKey($model->id)->lockForUpdate()->first();
+            $left = $model->quantitiesLeftToCancel();
 
-        $cancellation = DB::transaction(function () use ($model, $data, $rows) {
+            if (array_sum($left) === 0) {
+                throw ValidationException::withMessages([
+                    'order' => 'A cancellation for this order is already waiting for the seller.',
+                ]);
+            }
+
+            // No items named means everything not already asked for, which is
+            // what the app sends when the shopper taps Cancel from the list.
+            $rows = $data['items'] ?? collect($left)
+                ->map(fn (int $quantity, int $id) => ['order_item_id' => $id, 'quantity' => $quantity])
+                ->values()
+                ->all();
+
             $cancellation = Cancellation::create([
                 'number' => Cancellation::nextNumber(),
                 'order_id' => $model->id,
@@ -96,7 +110,7 @@ class RequestController extends Controller
                 'scope' => 'partial',
             ]);
 
-            $total = $this->attachItems($cancellation, $model, $rows);
+            $total = $this->attachItems($cancellation, $model, $rows, $left);
             $whole = (int) $cancellation->items()->sum('quantity') === (int) $model->items->sum('quantity_available');
 
             $cancellation->update([
@@ -210,8 +224,12 @@ class RequestController extends Controller
      * cancel three of a pair returns two rather than an error.
      *
      * @param  list<array<string, mixed>>  $rows
+     * @param  array<int, int>|null  $limits  Units each line may still give,
+     *                                        when less than what is live on
+     *                                        it (a pending request holds the
+     *                                        rest).
      */
-    protected function attachItems(Cancellation|Refund $model, Order $order, array $rows): float
+    protected function attachItems(Cancellation|Refund $model, Order $order, array $rows, ?array $limits = null): float
     {
         $total = 0.0;
 
@@ -222,7 +240,7 @@ class RequestController extends Controller
                 continue;
             }
 
-            $quantity = min((int) $row['quantity'], (int) $item->quantity_available);
+            $quantity = min((int) $row['quantity'], (int) ($limits[$item->id] ?? $item->quantity_available));
 
             if ($quantity < 1) {
                 continue;

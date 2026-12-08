@@ -34,6 +34,8 @@ class OrderResource extends JsonResource
             ->get(['id', 'name', 'city', 'phone', 'store_email'])
             ->keyBy('id');
 
+        $pendingCancellation = $this->pendingCancellationQuantities();
+
         return [
             'id' => $this->id,
             'number' => $this->number,
@@ -81,7 +83,13 @@ class OrderResource extends JsonResource
             'eta' => $this->etaLabel(),
             'invoice_url' => $this->invoiceUrl(),
             'help' => $this->help($vendors, $items),
-            'can_cancel' => $this->canBeCancelledByCustomer(),
+            // False once every unit is already in a cancellation waiting for
+            // the seller: asking again would only open a duplicate.
+            'can_cancel' => $this->canBeCancelledByCustomer()
+                && array_sum($this->quantitiesLeftToCancel($pendingCancellation)) > 0,
+            // A cancellation was asked for and nobody has answered yet. The
+            // order itself stays as it was until the seller approves.
+            'has_pending_cancellation' => $pendingCancellation !== [],
             'can_return' => $this->canBeReturnedByCustomer(),
             'placed_at' => $this->placed_at?->toIso8601String(),
             'paid_at' => $this->paid_at?->toIso8601String(),

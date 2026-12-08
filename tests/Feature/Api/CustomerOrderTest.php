@@ -151,6 +151,60 @@ test('a whole order can be called off before it is packed', function () {
         ->and($cancellation->refund_requested)->toBeTrue();
 });
 
+test('asking to cancel twice opens one request, not two', function () {
+    $order = orderFor($this->customer, [], ['quantity' => 3, 'total' => 3000]);
+    $number = ltrim($order->number, '#');
+    $itemId = $order->items->first()->id;
+
+    // One unit first, from the order page.
+    $this->postJson(route('api.customer.orders.cancellations', $number), [
+        'reason' => 'ordered_by_mistake',
+        'items' => [['order_item_id' => $itemId, 'quantity' => 1]],
+    ])->assertCreated()->assertJsonPath('data.amount', 1000);
+
+    $this->getJson(route('api.customer.orders.show', $number))
+        ->assertJsonPath('data.has_pending_cancellation', true)
+        // Two units are still free to ask for.
+        ->assertJsonPath('data.can_cancel', true);
+
+    // Then the whole order from the list: only what was not already asked for.
+    $this->postJson(route('api.customer.orders.cancellations', $number), [
+        'reason' => 'ordered_by_mistake',
+    ])->assertCreated()->assertJsonPath('data.amount', 2000);
+
+    // And a third tap has nothing left to ask for.
+    $this->postJson(route('api.customer.orders.cancellations', $number), [
+        'reason' => 'ordered_by_mistake',
+    ])->assertStatus(422)
+        ->assertJsonPath('errors.order.0', 'A cancellation for this order is already waiting for the seller.');
+
+    expect(Cancellation::count())->toBe(2);
+
+    $this->getJson(route('api.customer.orders.show', $number))
+        ->assertJsonPath('data.status', 'processing')
+        ->assertJsonPath('data.has_pending_cancellation', true)
+        ->assertJsonPath('data.can_cancel', false);
+});
+
+test('a withdrawn cancellation frees the order to be cancelled again', function () {
+    $order = orderFor($this->customer);
+    $number = ltrim($order->number, '#');
+
+    $request = $this->postJson(route('api.customer.orders.cancellations', $number), [
+        'reason' => 'ordered_by_mistake',
+    ])->assertCreated()->json('data.number');
+
+    $this->postJson(route('api.customer.requests.withdraw', $request))->assertOk();
+
+    $this->getJson(route('api.customer.orders.show', $number))
+        ->assertJsonPath('data.has_pending_cancellation', false)
+        ->assertJsonPath('data.can_cancel', true);
+
+    $this->postJson(route('api.customer.orders.cancellations', $number), [
+        'reason' => 'other',
+    ])->assertCreated();
+});
+
 test('a shipped order can no longer be cancelled', function () {
     $order = orderFor($this->customer, ['status' => 'shipped', 'fulfillment_status' => 'fulfilled']);
 

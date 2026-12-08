@@ -313,6 +313,24 @@ Each method carries `icon` (an emoji — the admin's own, or one derived from th
 code) and `is_pay_on_delivery`, so nothing has to match on code spellings to
 know whether a gateway needs opening.
 
+**`flow` says what happens after `POST /orders` with that method**, so the app
+branches on one field:
+
+| `flow` | Means | After `POST /orders` |
+|---|---|---|
+| `cod` | Cash on delivery. | Done. Show the confirmation. |
+| `gateway` | Paid online through the gateway named in `gateway` (`razorpay`, `cashfree`). | `POST /payments/create-intent`, open that SDK, then `POST /payments/verify`. |
+| `none` | No gateway is switched on, so the order is marked paid when it is placed. | Done. Nothing opens. |
+
+`gateway` is `null` for `cod` and `none`. The same fields come on
+`GET /checkout`, `GET /reference` and `GET /payments/config`; only checkout
+also says whether *this* basket and pincode take cash (`is_available`).
+
+```json
+{ "code": "upi", "name": "UPI", "icon": "⚡", "is_pay_on_delivery": false,
+  "flow": "gateway", "gateway": "razorpay", "is_available": true, "unavailable_reason": null }
+```
+
 ```
 POST /orders
 { "address_id": 4, "payment_method": "upi", "shipping_code": "standard",
@@ -348,7 +366,7 @@ and the seller.
 
 | Method | Path | Tier | |
 |---|---|---|---|
-| GET | `/payments/config` | open | Which gateway is switched on, and its publishable key. |
+| GET | `/payments/config` | open | Which gateway is switched on, its publishable key, and every payment method with the `flow` it leads to. |
 | POST | `/payments/create-intent` | customer | Opens a payment for an order that is waiting for one. |
 | POST | `/payments/verify` | customer | Settles it from what the gateway's SDK handed the app. |
 | POST | `/payments/webhook/{gateway}` | signature | Settles it from the gateway's own account of events. `razorpay` or `cashfree`. |
@@ -372,8 +390,17 @@ Open, no token. Call it at app start (or read the same block as
 
 ```json
 { "data": { "enabled": true, "gateway": "razorpay", "name": "Razorpay", "mode": "live",
-            "config": { "key": "rzp_live_XXXXXXXX" } } }
+            "config": { "key": "rzp_live_XXXXXXXX" },
+            "methods": [
+              { "code": "cash-on-delivery", "name": "Cash on Delivery", "icon": "💵",
+                "is_pay_on_delivery": true, "flow": "cod", "gateway": null,
+                "is_available": true, "unavailable_reason": null },
+              { "code": "upi", "name": "UPI", "icon": "⚡",
+                "is_pay_on_delivery": false, "flow": "gateway", "gateway": "razorpay",
+                "is_available": true, "unavailable_reason": null } ] } }
 ```
+
+The examples below leave `methods` out for brevity; it is always there.
 
 ```json
 { "data": { "enabled": true, "gateway": "cashfree", "name": "Cashfree", "mode": "test",
@@ -384,6 +411,9 @@ Open, no token. Call it at app start (or read the same block as
 { "data": { "enabled": false, "gateway": null, "name": null, "mode": null, "config": null } }
 ```
 
+- `methods` is not checked against a basket, so `is_available` is always
+  `true` here. Whether this basket and this pincode take cash is answered by
+  `GET /checkout`. See [Ways to pay](#ways-to-pay) for what `flow` means.
 - **`config` never carries a secret.** Razorpay's key ID is publishable by
   design; Cashfree's SDK needs no key on the phone at all. Key secrets and
   webhook secrets never leave the server.
@@ -419,8 +449,13 @@ rather than assembling it:
 
 | `gateway` | `checkout` | Then call `verify` with |
 |---|---|---|
-| `razorpay` | `key`, `order_id`, `amount` (paise), `currency`, `name`, `description`, `prefill` → Razorpay Checkout `options` | `razorpay_order_id`, `razorpay_payment_id`, `razorpay_signature` from the success callback |
-| `cashfree` | `payment_session_id`, `order_id`, `environment` (`SANDBOX`/`PRODUCTION`) → Cashfree SDK session | `order_number` only |
+| `razorpay` | `key`, `order_id`, `amount` (paise), `currency`, `name`, `description`, `prefill` → Razorpay Checkout `options` | `razorpay_order_id`, `razorpay_payment_id`, `razorpay_signature` from the success callback (or just `order_number` / `order_id`) |
+| `cashfree` | `payment_session_id`, `order_id`, `environment` (`SANDBOX`/`PRODUCTION`) → Cashfree SDK session | `order_number` or `order_id` only |
+
+**Naming the order.** `create-intent` and the order-number form of `verify`
+take `order_number` (`1043`, with or without the `#`) or `order_id` (the order's
+`id`). When both are sent, the number wins. Neither is a `422` on
+`order_number`.
 
 - **`amount` is what is left to pay after store credit**, not `grand_total`.
   An order where credit paid ₹300 of ₹1,000 opens a ₹700 payment.
@@ -430,9 +465,19 @@ rather than assembling it:
   already open**, not a second one. Backing out of the gateway sheet and tapping
   Pay again is ordinary, not a new order. If the admin switched gateway in
   between, the next tap opens the new gateway instead.
-- Razorpay's `verify` is only believed if `razorpay_signature` is the HMAC of
-  `order_id|payment_id` under the key secret. A bad one is `422` on
-  `razorpay_signature`, and the attempt is recorded as failed.
+- Razorpay's `verify` is believed straight away if `razorpay_signature` is the
+  HMAC of `order_id|payment_id` under the key secret. **If the signature is
+  missing or does not match, the server asks Razorpay itself** for the
+  payments on that order, under its own secret. A payment captured for the full
+  amount settles the order, so a shopper who really paid is not stranded by
+  the app passing back the wrong strings. An authorised one is a `422` with
+  *"The payment has not been received yet."* (retry, or let the webhook settle
+  it). Only when Razorpay has nothing to back the claim is it a `422` on
+  `razorpay_signature` (*"That payment could not be verified."*), with the
+  attempt recorded as failed.
+- Pass `checkout` to Razorpay Checkout unchanged. Without its `order_id`,
+  Razorpay takes a payment against no order, hands back no signature, and the
+  server has nothing to settle it from.
 - Cashfree hands back nothing signed, so `verify` with `order_number` makes
   the server ask Cashfree whether the order is `PAID`. Still waiting (the
   shopper is in their UPI app) is a `422` on `order_number` with *"The payment
@@ -468,7 +513,8 @@ rather than assembling it:
 
 An order carries `status_label` ("Being packed", "On the way"), its `sellers`,
 a `timeline` built from its own timestamps, and `can_cancel` / `can_return` so
-the app never offers a button the API will refuse.
+the app never offers a button the API will refuse. `has_pending_cancellation`
+is `true` while a cancellation the shopper asked for waits for the seller.
 
 The timeline is filtered to what a shopper may read — staff and seller notes
 stay internal.
@@ -668,8 +714,21 @@ merges them and each row carries `kind`.
 | GET | `/requests`, `/requests/{number}` | Both kinds. |
 | POST | `/requests/{number}/withdraw` | Only while still `pending`. |
 
+- `{number}` is the order's `number` without the `#` (`/orders/1043/cancellations`),
+  not its `id`. An `id` is a `404`. A raw `#` in a URL starts the fragment and
+  is never sent; `%231043` also works.
 - Reasons must come from `/reference` — the app must show exactly what the API
-  accepts.
+  accepts. Send the key (`ordered_by_mistake`), not the label; a label is a
+  `422` on `reason`.
+- **A cancellation is a request, not the cancellation itself.** It opens as
+  `pending` and the seller approves it. Until then the order keeps its status
+  (`processing` stays `processing`) and carries `has_pending_cancellation: true`.
+  Show "Cancellation requested" from that flag, not from `status`.
+- A unit already in a pending cancellation cannot be asked for again. Omitting
+  `items` asks for everything not yet asked for. When nothing is left the answer
+  is `422` on `order` (*"A cancellation for this order is already waiting for
+  the seller."*), and the order's `can_cancel` is already `false`. Withdrawing
+  the request frees the units again.
 - Quantities are clamped to what is still live on the line: asking to cancel
   three of a pair returns two rather than an error.
 - A cancellation on a paid order sets `refund_requested`; on cash on delivery

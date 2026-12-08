@@ -122,27 +122,108 @@ class RazorpayClient implements PaymentGatewayClient
     /**
      * The checkout widget hands the app three strings; the signature is an
      * HMAC of the other two under the key secret. Anyone can post the first
-     * two, so this is the only thing standing between `verify` and a free
-     * order.
+     * two, so the signature, or Razorpay's own word, is what stands between
+     * `verify` and a free order.
      */
     public function confirm(Payment $payment, array $input): array
     {
         $paymentId = (string) ($input['razorpay_payment_id'] ?? '');
         $signature = (string) ($input['razorpay_signature'] ?? '');
 
-        if ($paymentId === '' || ! $this->matches("{$payment->gateway_order_id}|{$paymentId}", $signature, $this->keySecret)) {
-            return ['status' => 'failed', 'payment_id' => $paymentId ?: null, 'method' => null, 'reason' => 'Signature did not match.'];
+        if ($paymentId !== '' && $this->matches("{$payment->gateway_order_id}|{$paymentId}", $signature, $this->keySecret)) {
+            // Enrichment, not proof: the signature has already decided.
+            $details = $this->fetchPayment($paymentId);
+
+            return [
+                'status' => 'paid',
+                'payment_id' => $paymentId,
+                'method' => is_string($details['method'] ?? null) ? $details['method'] : null,
+                'reason' => null,
+            ];
         }
 
-        // Enrichment, not proof: the signature has already decided.
-        $details = $this->fetchPayment($paymentId);
+        return $this->askRazorpay($payment, claimed: $paymentId !== '');
+    }
 
-        return [
-            'status' => 'paid',
-            'payment_id' => $paymentId,
-            'method' => is_string($details['method'] ?? null) ? $details['method'] : null,
-            'reason' => null,
-        ];
+    /**
+     * What Razorpay itself says this order has received.
+     *
+     * Used when the app sent no signature, or one that does not match. The
+     * answer comes from Razorpay's API under this server's own secret, so it
+     * is as trustworthy as a signature: nobody else can produce it. It rescues
+     * a shopper who really paid when the app passed the wrong strings back, and
+     * lets an app settle a Razorpay payment from the order number alone, the
+     * way Cashfree already works.
+     *
+     * @param  bool  $claimed  Whether the app named a payment. A claim that
+     *                         Razorpay cannot back is a failure; no claim and
+     *                         nothing received yet is still waiting.
+     * @return array{status: 'paid'|'pending'|'failed', payment_id: string|null, method: string|null, reason: string|null}
+     */
+    private function askRazorpay(Payment $payment, bool $claimed): array
+    {
+        $attempts = $this->paymentsForOrder((string) $payment->gateway_order_id);
+
+        if ($attempts === null) {
+            return ['status' => 'pending', 'payment_id' => null, 'method' => null, 'reason' => 'The payment could not be confirmed with Razorpay yet. Try again in a few seconds.'];
+        }
+
+        $due = self::toPaise((float) $payment->amount);
+
+        $captured = collect($attempts)->first(fn (array $attempt) => ($attempt['status'] ?? null) === 'captured'
+            && (int) ($attempt['amount'] ?? 0) === $due);
+
+        if ($captured) {
+            return [
+                'status' => 'paid',
+                'payment_id' => (string) $captured['id'],
+                'method' => is_string($captured['method'] ?? null) ? $captured['method'] : null,
+                'reason' => null,
+            ];
+        }
+
+        // Authorised but not yet captured: the money is on its way, and the
+        // `payment.captured` webhook will settle it.
+        $waiting = collect($attempts)->contains(fn (array $attempt) => ($attempt['status'] ?? null) === 'authorized');
+
+        if ($waiting || ! $claimed) {
+            return ['status' => 'pending', 'payment_id' => null, 'method' => null, 'reason' => 'The payment has not been received yet.'];
+        }
+
+        $lastError = collect($attempts)->pluck('error_description')->filter()->last();
+
+        return ['status' => 'failed', 'payment_id' => null, 'method' => null, 'reason' => is_string($lastError) ? $lastError : 'Signature did not match.'];
+    }
+
+    /**
+     * Every payment made against one Razorpay order, or null when Razorpay
+     * could not be asked.
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    private function paymentsForOrder(string $gatewayOrderId): ?array
+    {
+        if ($gatewayOrderId === '') {
+            return [];
+        }
+
+        try {
+            $response = $this->request()->get(self::BASE.'/orders/'.$gatewayOrderId.'/payments');
+        } catch (ConnectionException $e) {
+            Log::warning('Razorpay order lookup failed.', ['order_id' => $gatewayOrderId, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        if (! $response->successful()) {
+            Log::warning('Razorpay order lookup refused.', ['order_id' => $gatewayOrderId, 'status' => $response->status()]);
+
+            return null;
+        }
+
+        $items = $response->json('items');
+
+        return is_array($items) ? array_values(array_filter($items, 'is_array')) : [];
     }
 
     /**

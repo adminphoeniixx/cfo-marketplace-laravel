@@ -67,8 +67,9 @@ interface PaymentGatewayClient
      * Ask whether the money for this attempt really arrived.
      *
      * `$input` is whatever the app posted back from the checkout SDK. A
-     * gateway that signs that hand-back (Razorpay) checks the signature; one
-     * that does not (Cashfree) asks its own server instead. Neither believes
+     * gateway that signs that hand-back (Razorpay) checks the signature, and
+     * asks its own server when the signature is missing or wrong; one that
+     * does not sign (Cashfree) always asks its own server. Neither believes
      * the app's word alone.
      *
      * @param  array<string, mixed>  $input

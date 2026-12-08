@@ -43,6 +43,8 @@ beforeEach(function () {
 
     PaymentGateway::where('driver', 'razorpay')->update(['is_active' => true]);
 
+    $this->razorpayItems = [];
+
     Http::fake([
         'api.razorpay.com/v1/orders' => Http::response([
             'id' => 'order_TESTGATEWAY1',
@@ -55,8 +57,16 @@ beforeEach(function () {
             'method' => 'upi',
             'status' => 'captured',
         ]),
+        // What Razorpay says the order received: nothing, unless a test says so.
+        'api.razorpay.com/v1/orders/*/payments' => fn () => Http::response(['items' => test()->razorpayItems]),
     ]);
 });
+
+/** Make Razorpay report these payments against order_TESTGATEWAY1. */
+function razorpayReceived(array $items): void
+{
+    test()->razorpayItems = $items;
+}
 
 /** Place an order for one ₹1,000 product and hand it back. */
 function payableOrder(string $method = 'upi'): Order
@@ -164,6 +174,95 @@ test('a forged signature settles nothing', function () {
 
     expect($order->fresh()->payment_status)->toBe('pending')
         ->and(Payment::firstOrFail()->status)->toBe('failed');
+});
+
+test('create-intent takes the order id as well as the number', function () {
+    $order = payableOrder();
+
+    $this->postJson(route('api.customer.payments.intent'), ['order_id' => $order->id])
+        ->assertCreated()
+        ->assertJsonPath('data.order_number', $order->number)
+        ->assertJsonPath('data.checkout.order_id', 'order_TESTGATEWAY1');
+
+    // Neither is a 422 that says which to send.
+    $this->postJson(route('api.customer.payments.intent'), [])
+        ->assertStatus(422)
+        ->assertJsonPath('errors.order_number.0', "Send order_number (the order's number, such as 1043) or order_id.");
+});
+
+test("create-intent will not open another shopper's order by id", function () {
+    $theirs = payableOrder();
+    actingAsCustomer();
+
+    $this->postJson(route('api.customer.payments.intent'), ['order_id' => $theirs->id])->assertNotFound();
+});
+
+test('a wrong signature still settles a payment Razorpay says it captured', function () {
+    $order = payableOrder();
+    $this->postJson(route('api.customer.payments.intent'), ['order_number' => $order->number])->assertCreated();
+
+    razorpayReceived([
+        ['id' => 'pay_FAILED1', 'status' => 'failed', 'amount' => 100000, 'method' => 'card'],
+        ['id' => 'pay_REAL1', 'status' => 'captured', 'amount' => 100000, 'method' => 'upi'],
+    ]);
+
+    $this->postJson(route('api.customer.payments.verify'), [
+        'razorpay_order_id' => 'order_TESTGATEWAY1',
+        'razorpay_payment_id' => 'pay_REAL1',
+        'razorpay_signature' => 'whatever-the-app-sent',
+    ])->assertOk()
+        ->assertJsonPath('data.payment_status', 'paid')
+        ->assertJsonPath('data.transaction_id', 'pay_REAL1');
+});
+
+test('razorpay can be settled from the order id alone', function () {
+    $order = payableOrder();
+    $this->postJson(route('api.customer.payments.intent'), ['order_id' => $order->id])->assertCreated();
+
+    // Nothing received yet: still waiting, and the attempt stays open.
+    $this->postJson(route('api.customer.payments.verify'), ['order_id' => $order->id])
+        ->assertStatus(422)
+        ->assertJsonPath('errors.order_number.0', 'The payment has not been received yet.');
+
+    expect(Payment::firstOrFail()->status)->toBe('created');
+
+    razorpayReceived([['id' => 'pay_REAL2', 'status' => 'captured', 'amount' => 100000, 'method' => 'upi']]);
+
+    $this->postJson(route('api.customer.payments.verify'), ['order_id' => $order->id])
+        ->assertOk()
+        ->assertJsonPath('data.payment_status', 'paid')
+        ->assertJsonPath('data.transaction_id', 'pay_REAL2');
+});
+
+test('an authorised payment waits rather than fails', function () {
+    $order = payableOrder();
+    $this->postJson(route('api.customer.payments.intent'), ['order_number' => $order->number])->assertCreated();
+
+    razorpayReceived([['id' => 'pay_AUTH1', 'status' => 'authorized', 'amount' => 100000]]);
+
+    $this->postJson(route('api.customer.payments.verify'), [
+        'razorpay_order_id' => 'order_TESTGATEWAY1',
+        'razorpay_payment_id' => 'pay_AUTH1',
+        'razorpay_signature' => 'not-the-hmac',
+    ])->assertStatus(422)
+        ->assertJsonPath('errors.razorpay_signature.0', 'The payment has not been received yet.');
+
+    expect(Payment::firstOrFail()->status)->toBe('created');
+});
+
+test('a captured payment of the wrong amount settles nothing', function () {
+    $order = payableOrder();
+    $this->postJson(route('api.customer.payments.intent'), ['order_number' => $order->number])->assertCreated();
+
+    razorpayReceived([['id' => 'pay_SMALL1', 'status' => 'captured', 'amount' => 100]]);
+
+    $this->postJson(route('api.customer.payments.verify'), [
+        'razorpay_order_id' => 'order_TESTGATEWAY1',
+        'razorpay_payment_id' => 'pay_SMALL1',
+        'razorpay_signature' => 'not-the-hmac',
+    ])->assertStatus(422);
+
+    expect($order->fresh()->payment_status)->toBe('pending');
 });
 
 test("another shopper's payment cannot be settled", function () {
