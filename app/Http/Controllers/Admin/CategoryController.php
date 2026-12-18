@@ -106,12 +106,22 @@ class CategoryController extends Controller
             // The glyph the shopper app draws before there is a photograph.
             // Left blank, one is read off the name instead.
             'icon' => ['nullable', 'string', 'max:8'],
+            // The Call and WhatsApp buttons beside the tile in the shopper
+            // app. Ten Indian digits once spaces and a +91 are taken off.
+            'contact_phone' => ['nullable', 'string', 'max:20', 'regex:/^(?:\+?91[\s-]*|0)?[6-9](?:[\s-]*\d){9}$/'],
+            'whatsapp_phone' => ['nullable', 'string', 'max:20', 'regex:/^(?:\+?91[\s-]*|0)?[6-9](?:[\s-]*\d){9}$/'],
             'position' => ['nullable', 'integer', 'min:0', 'max:9999'],
             'is_active' => ['boolean'],
             'is_featured' => ['boolean'],
             'seo_title' => ['nullable', 'string', 'max:180'],
             'seo_description' => ['nullable', 'string', 'max:400'],
+        ], [
+            'contact_phone.regex' => 'Enter a 10-digit Indian mobile number.',
+            'whatsapp_phone.regex' => 'Enter a 10-digit Indian mobile number.',
         ]);
+
+        $data['contact_phone'] = Category::normalisePhone($data['contact_phone'] ?? null);
+        $data['whatsapp_phone'] = Category::normalisePhone($data['whatsapp_phone'] ?? null);
 
         $data['slug'] = ! empty($data['slug'])
             ? Category::uniqueSlug($data['slug'], $category?->id)

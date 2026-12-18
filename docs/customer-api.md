@@ -71,7 +71,7 @@ another shopper's order, address, request or cart line is a **404**, never a
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/home` | Everything the home screen draws: `banners`, categories, deals, top-rated, new arrivals, sellers. One call, because three round trips to paint one screen is two too many. |
+| GET | `/home` | Everything the home screen draws: `banners`, categories (with their `children` and each one's `contact`), deals, top-rated, new arrivals, sellers. One call, because three round trips to paint one screen is two too many. |
 | GET | `/categories` | The tree — parents with their children and product counts. |
 | GET | `/products` | The listing. Search, filter, sort, paginate. |
 | GET | `/products/suggestions?q=` | Type-ahead. Silent under two characters. |
@@ -114,6 +114,30 @@ the name. The same `emoji` appears on basket lines, order lines and the items
 on a return, so **no client needs a lookup table of its own**. A card draws
 `image` when it has one and falls back to the glyph when it does not; neither
 field is ever null.
+
+### Call and WhatsApp beside a category
+
+Every category, on `/home`, `/categories` and anywhere else a category is
+returned, carries `contact`. It is `null` when nobody is set for it.
+Otherwise it looks like this:
+
+```json
+"contact": {
+  "phone": "+918267939232",
+  "whatsapp": "+918267939232",
+  "call_url": "tel:+918267939232",
+  "whatsapp_url": "https://wa.me/918267939232"
+}
+```
+
+Open `call_url` for the Call button and `whatsapp_url` for the WhatsApp
+button; both are ready to hand to the OS. `whatsapp` is the calling number
+unless the admin set a different one. Draw **no buttons** when `contact` is
+`null`. The numbers are set per category in the admin panel and can change at
+any time, so never keep a copy in the app.
+
+Most numbers belong to sub-categories (Cookware, Skincare), not the five
+parents, which is why `/home` now sends each parent's `children` too.
 
 ### `GET /products` — the filters
 

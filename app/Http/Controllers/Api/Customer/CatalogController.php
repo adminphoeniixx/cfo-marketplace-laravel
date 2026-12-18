@@ -398,8 +398,14 @@ class CatalogController extends Controller
                     'active' => true,
                 ])
                 ->all(),
+            // With their children, because the numbers to call belong mostly
+            // to the sub-categories (Cookware, Skincare), not the five parents.
             'categories' => CategoryResource::collection(
-                Category::where('is_active', true)->whereNull('parent_id')->orderBy('position')->get()
+                Category::where('is_active', true)
+                    ->whereNull('parent_id')
+                    ->with(['children' => fn ($query) => $query->where('is_active', true)->orderBy('position')])
+                    ->orderBy('position')
+                    ->get()
             ),
             'deals' => ProductCardResource::collection($deals),
             'top_rated' => ProductCardResource::collection($topRated),

@@ -170,3 +170,29 @@ test('suggestions stay quiet until there is something to go on', function () {
         ->assertOk()
         ->assertJsonPath('products.0.name', 'Wool shawl');
 });
+
+test('the home screen gives each category its numbers to call and WhatsApp', function () {
+    $parent = Category::factory()->create(['name' => 'Home & Kitchen', 'contact_phone' => '8679008425']);
+    Category::factory()->childOf($parent)->create([
+        'name' => 'Cookware',
+        'contact_phone' => '8267939232',
+        'whatsapp_phone' => '9058587712',
+    ]);
+    Category::factory()->childOf($parent)->create(['name' => 'Storage']);
+
+    $response = $this->getJson(route('api.customer.home'))->assertOk();
+
+    $home = collect($response->json('categories'))->firstWhere('name', 'Home & Kitchen');
+    $children = collect($home['children'])->keyBy('name');
+
+    // One number given: WhatsApp is the same number.
+    expect($home['contact'])->toBe([
+        'phone' => '+918679008425',
+        'whatsapp' => '+918679008425',
+        'call_url' => 'tel:+918679008425',
+        'whatsapp_url' => 'https://wa.me/918679008425',
+    ]);
+    expect($children['Cookware']['contact']['whatsapp_url'])->toBe('https://wa.me/919058587712');
+    expect($children['Cookware']['contact']['call_url'])->toBe('tel:+918267939232');
+    expect($children['Storage']['contact'])->toBeNull();
+});

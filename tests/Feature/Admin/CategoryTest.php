@@ -148,3 +148,38 @@ test('a category with children cannot be deleted', function () {
 
     $this->assertDatabaseHas('categories', ['id' => $parent->id]);
 });
+
+test('a category keeps a calling and a WhatsApp number, as ten digits', function () {
+    actingAsAdmin();
+
+    $category = Category::factory()->create(['name' => 'Cookware']);
+
+    $this->put(route('admin.categories.update', $category), [
+        'name' => 'Cookware',
+        'contact_phone' => '+91 82679 39232',
+        'whatsapp_phone' => '',
+        'is_active' => true,
+        'is_featured' => false,
+    ])->assertRedirect(route('admin.categories.index'));
+
+    expect($category->fresh())
+        ->contact_phone->toBe('8267939232')
+        ->whatsapp_phone->toBeNull();
+
+    $this->put(route('admin.categories.update', $category), [
+        'name' => 'Cookware',
+        'contact_phone' => '12345',
+        'is_active' => true,
+        'is_featured' => false,
+    ])->assertSessionHasErrors('contact_phone');
+
+    // Cleared, the buttons go away.
+    $this->put(route('admin.categories.update', $category), [
+        'name' => 'Cookware',
+        'contact_phone' => '',
+        'is_active' => true,
+        'is_featured' => false,
+    ])->assertRedirect(route('admin.categories.index'));
+
+    expect($category->fresh()->contact_phone)->toBeNull();
+});

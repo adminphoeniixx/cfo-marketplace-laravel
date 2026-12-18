@@ -15,6 +15,24 @@ step with both.
 
 ---
 
+## 2026-12-18
+
+### Added
+
+- **`contact` on every category**, on `GET /home`, `GET /categories` and
+  wherever else a category appears: `phone`, `whatsapp`, `call_url`
+  (`tel:+91…`) and `whatsapp_url` (`https://wa.me/91…`), or `null` when the
+  category has no number. **What an app must do:** on the home screen, show
+  a Call button and a WhatsApp button beside each category whose `contact`
+  is not `null`, and open the two URLs.
+
+### Changed
+
+- **`GET /home` categories carry `children`** (active ones, in order), as
+  `GET /categories` already did. **What an app must do:** nothing, unless it
+  wants to draw the sub-categories and their numbers on the home screen,
+  which is where most of the numbers are.
+
 ## 2026-12-08
 
 ### Added

@@ -27,6 +27,9 @@ class CategoryResource extends JsonResource
             // the app has no reason to keep a table of its own.
             'icon' => $this->glyph(),
             'is_featured' => (bool) $this->is_featured,
+            // The Call and WhatsApp buttons beside the tile. Null when nobody
+            // is set for this category: draw no buttons then.
+            'contact' => $this->contact(),
             'products_count' => $this->when(isset($this->products_count), fn () => (int) $this->products_count),
             'children' => CategoryResource::collection($this->whenLoaded('children')),
         ];

@@ -49,6 +49,40 @@ class Category extends Model
         return Emoji::forCategory($this->icon, $this->name);
     }
 
+    /**
+     * Who the shopper calls or WhatsApps about this category, or null when
+     * nobody is set. WhatsApp falls back to the calling number, since most
+     * people give one number for both.
+     *
+     * @return array{phone: string, whatsapp: string, call_url: string, whatsapp_url: string}|null
+     */
+    public function contact(): ?array
+    {
+        $phone = $this->contact_phone;
+        $whatsapp = $this->whatsapp_phone ?: $phone;
+
+        if (! $phone && ! $whatsapp) {
+            return null;
+        }
+
+        $phone ??= $whatsapp;
+
+        return [
+            'phone' => '+91'.$phone,
+            'whatsapp' => '+91'.$whatsapp,
+            'call_url' => 'tel:+91'.$phone,
+            'whatsapp_url' => 'https://wa.me/91'.$whatsapp,
+        ];
+    }
+
+    /** "+91 86790 08724", "08679008724" and "8679008724" are one number. */
+    public static function normalisePhone(?string $raw): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $raw) ?? '';
+
+        return $digits === '' ? null : substr($digits, -10);
+    }
+
     protected static function booted(): void
     {
         static::creating(function (Category $category) {

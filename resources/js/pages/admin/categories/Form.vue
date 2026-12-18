@@ -19,6 +19,8 @@ type Category = {
     image_path: string | null;
     image_url: string | null;
     icon: string | null;
+    contact_phone: string | null;
+    whatsapp_phone: string | null;
     position: number;
     is_active: boolean;
     is_featured: boolean;
@@ -40,6 +42,8 @@ const form = useForm({
     description: props.category?.description ?? '',
     image_path: props.category?.image_path ?? '',
     icon: props.category?.icon ?? '',
+    contact_phone: props.category?.contact_phone ?? '',
+    whatsapp_phone: props.category?.whatsapp_phone ?? '',
     position: props.category?.position ?? 0,
     is_active: props.category?.is_active ?? true,
     is_featured: props.category?.is_featured ?? false,
@@ -177,6 +181,32 @@ const submit = () => {
                             label="Description"
                             :rows="5"
                             :error="form.errors.description"
+                        />
+                    </div>
+                </PCard>
+
+                <PCard
+                    title="Contact"
+                    subtitle="Call and WhatsApp buttons beside this category in the shopper app"
+                >
+                    <div class="space-y-3">
+                        <PTextField
+                            v-model="form.contact_phone"
+                            label="Calling number"
+                            type="tel"
+                            prefix="+91"
+                            placeholder="98765 43210"
+                            :error="form.errors.contact_phone"
+                            help-text="Leave blank and the app shows no buttons."
+                        />
+                        <PTextField
+                            v-model="form.whatsapp_phone"
+                            label="WhatsApp number"
+                            type="tel"
+                            prefix="+91"
+                            :placeholder="form.contact_phone || '98765 43210'"
+                            :error="form.errors.whatsapp_phone"
+                            help-text="Leave blank to use the calling number."
                         />
                     </div>
                 </PCard>
