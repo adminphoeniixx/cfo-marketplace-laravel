@@ -120,6 +120,38 @@ class ShipwayClient implements CourierClient, ExplainsPing
             return false;
         }
 
+        return $this->courierIsTheirs();
+    }
+
+    /**
+     * Shipway will not make a label without a courier ("carrier_id does not
+     * exist"), so Test insists on one of the account's own, and names them.
+     */
+    private function courierIsTheirs(): bool
+    {
+        try {
+            $response = $this->request()->get('/getcarrier');
+        } catch (ConnectionException $e) {
+            $this->pingFailure = 'Could not reach Shipway: '.$e->getMessage();
+
+            return false;
+        }
+
+        $carriers = collect((array) $response->json('message'))->filter(fn ($c) => is_array($c) && isset($c['id']));
+        $known = $carriers->map(fn ($c) => $c['id'].' ('.mb_substr((string) ($c['name'] ?? ''), 0, 30).')')->take(6)->implode(', ');
+
+        if ($this->carrierId === null) {
+            $this->pingFailure = 'Login and warehouse work, but Shipway needs a Courier ID to make a label. Yours: '.($known ?: 'none').'.';
+
+            return false;
+        }
+
+        if ($carriers->isNotEmpty() && ! $carriers->contains(fn ($c) => (string) $c['id'] === $this->carrierId)) {
+            $this->pingFailure = "Courier {$this->carrierId} is not on this Shipway account. Yours: {$known}.";
+
+            return false;
+        }
+
         return true;
     }
 

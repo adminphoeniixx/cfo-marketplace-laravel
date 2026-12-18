@@ -146,13 +146,44 @@ test('a login without a warehouse is not a usable connection', function () {
     expect(Couriers::forCarrier('Shipway'))->toBeNull();
 });
 
-test('ping checks the login and that the warehouse is theirs', function () {
-    Http::fake(['app.shipway.com/api/getwarehouses' => Http::response([
-        'success' => 1, 'error' => '',
-        'message' => ['6430' => ['warehouse_id' => '6430', 'title' => 'Main']],
-    ])]);
+function shipwayAccount(): void
+{
+    Http::fake([
+        'app.shipway.com/api/getwarehouses' => Http::response([
+            'success' => 1, 'error' => '',
+            'message' => ['6430' => ['warehouse_id' => '6430', 'title' => 'Main']],
+        ]),
+        'app.shipway.com/api/getcarrier' => Http::response([
+            'success' => 1, 'error' => '',
+            'message' => [['id' => '79862', 'name' => 'Delhivery Surface (0.250 kg)'], ['id' => '83251', 'name' => 'Shadowfax Surface (0.25kg)']],
+        ]),
+    ]);
+}
+
+test('ping checks the login, the warehouse and the courier are theirs', function () {
+    shipwayAccount();
+    $this->partner->update(['credentials' => [...$this->partner->credentials, 'carrier_id' => '79862']]);
 
     expect(Couriers::forCarrier('Shipway')?->ping())->toBeTrue();
+});
+
+test('without a courier, Test says Shipway needs one and lists the account\'s', function () {
+    shipwayAccount();
+
+    $client = Couriers::forCarrier('Shipway');
+
+    expect($client?->ping())->toBeFalse()
+        ->and($client?->pingFailure())->toContain('Courier ID')->toContain('79862 (Delhivery Surface');
+});
+
+test('a courier not on the account is refused by Test', function () {
+    shipwayAccount();
+    $this->partner->update(['credentials' => [...$this->partner->credentials, 'carrier_id' => '3411']]);
+
+    $client = Couriers::forCarrier('Shipway');
+
+    expect($client?->ping())->toBeFalse()
+        ->and($client?->pingFailure())->toContain('Courier 3411 is not on this Shipway account');
 });
 
 test('a wrong warehouse id is named, with the ones that exist', function () {

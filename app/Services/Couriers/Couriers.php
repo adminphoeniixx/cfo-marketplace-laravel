@@ -139,7 +139,7 @@ class Couriers
                 'carrier_id' => [
                     'label' => 'Courier ID',
                     'secret' => false,
-                    'help' => 'Optional. Leave blank and Shipway picks its recommended courier for each parcel.',
+                    'help' => 'Required by Shipway to make a label, e.g. 79862 for Delhivery Surface. Test lists the couriers on your account.',
                 ],
             ],
         ],
