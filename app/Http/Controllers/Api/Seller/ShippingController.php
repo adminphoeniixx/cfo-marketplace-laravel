@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DeliveryPartner;
 use App\Models\ShippingRate;
 use App\Models\ShippingZone;
+use App\Services\Couriers\Couriers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -41,7 +42,7 @@ class ShippingController extends Controller
         return response()->json([
             'data' => DeliveryPartner::active()
                 ->orderBy('position')->orderBy('name')
-                ->get(['id', 'name', 'tracking_url'])
+                ->get()
                 ->map(fn (DeliveryPartner $partner) => [
                     'id' => $partner->id,
                     'name' => $partner->name,
@@ -49,6 +50,11 @@ class ShippingController extends Controller
                     // carries the finished link — but knowing whether one
                     // exists tells it whether to ask for a tracking number.
                     'has_tracking' => ! empty($partner->tracking_url),
+                    // Connected in the admin panel with working credentials:
+                    // fulfilling with this carrier and no tracking number
+                    // books the parcel and returns the waybill. The app should
+                    // leave the tracking field optional for these.
+                    'books_automatically' => Couriers::for($partner) !== null,
                 ]),
         ]);
     }

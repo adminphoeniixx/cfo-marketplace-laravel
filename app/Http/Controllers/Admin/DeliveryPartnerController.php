@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DeliveryPartner;
 use App\Models\Order;
 use App\Services\Couriers\Couriers;
+use App\Services\Couriers\ExplainsPing;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -79,16 +80,21 @@ class DeliveryPartnerController extends Controller
 
         $ok = $client->ping();
 
+        // The courier's own reason where the client kept one: "refused" alone
+        // sends somebody to copy the same wrong token again.
+        $why = $ok ? null : (($client instanceof ExplainsPing ? $client->pingFailure() : null)
+            ?? 'The courier refused these credentials.');
+
         $partner->forceFill([
             'connected_at' => $ok ? now() : null,
-            'connection_error' => $ok ? null : 'The courier refused these credentials.',
+            'connection_error' => $why === null ? null : mb_substr($why, 0, 255),
         ])->save();
 
         return back()->with(
             $ok ? 'success' : 'error',
             $ok
                 ? "\"{$partner->name}\" answered. Bookings will go through it."
-                : "\"{$partner->name}\" refused these credentials. Nothing was shipped."
+                : "\"{$partner->name}\" did not connect: {$why} Nothing was shipped."
         );
     }
 
@@ -182,7 +188,8 @@ class DeliveryPartnerController extends Controller
      * A secret is written once and shown back as a row of dots, so the form
      * posts a blank for it whenever nobody retyped it. Taking that blank
      * literally would wipe a working token every time somebody corrected a
-     * pickup name.
+     * pickup name. Every other field opens filled in, so a blank there is
+     * somebody clearing it — which is also how "Production" is chosen.
      *
      * @param  array<string, mixed>  $data
      * @return array<string, string>
@@ -192,11 +199,19 @@ class DeliveryPartnerController extends Controller
         // `$partner` is null when adding, which is the only reason for the
         // check — the column itself is nullable and handled below.
         $existing = $partner instanceof DeliveryPartner ? ($partner->credentials ?? []) : [];
-        $submitted = array_filter(
-            (array) ($data['credentials'] ?? []),
-            fn ($value) => is_string($value) && trim($value) !== '',
-        );
+        $fields = Couriers::DRIVERS[$data['driver'] ?? '']['fields'] ?? [];
+        $merged = $existing;
 
-        return [...$existing, ...$submitted];
+        foreach ((array) ($data['credentials'] ?? []) as $key => $value) {
+            $value = is_string($value) ? trim($value) : '';
+
+            if ($value !== '') {
+                $merged[$key] = $value;
+            } elseif (isset($fields[$key]) && ! $fields[$key]['secret']) {
+                unset($merged[$key]);
+            }
+        }
+
+        return $merged;
     }
 }

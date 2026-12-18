@@ -3072,7 +3072,7 @@
                                 "delivery-partners"
                             ]
                         },
-                        "description": "Couriers the marketplace approved. Use the `name` as the `carrier` when fulfilling — the tracking link is built from it."
+                        "description": "Couriers the marketplace approved. Use the `name` as the `carrier` when fulfilling — the tracking link is built from it. `books_automatically: true` means fulfilling with this carrier and no `tracking_number` books the parcel and returns the waybill, so keep the tracking field optional for it."
                     },
                     "response": [],
                     "event": [

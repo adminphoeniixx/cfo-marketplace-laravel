@@ -85,6 +85,15 @@ class SettingController extends Controller
                     $partner->credentials ?? [],
                     fn ($value) => is_string($value) && trim($value) !== '',
                 )),
+                /*
+                | The fields that are not secret — pickup address, environment —
+                | with their values, so the edit form opens filled in and the
+                | row can say "Staging" without anybody opening it.
+                */
+                'settings' => collect(Couriers::DRIVERS[$partner->driver]['fields'] ?? [])
+                    ->reject(fn (array $field) => $field['secret'])
+                    ->map(fn (array $field, string $key) => (string) (($partner->credentials ?? [])[$key] ?? ''))
+                    ->all(),
                 'connected_at' => $partner->connected_at?->toIso8601String(),
                 'connection_error' => $partner->connection_error,
             ]);

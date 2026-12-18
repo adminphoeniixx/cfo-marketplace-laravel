@@ -371,10 +371,21 @@ other seller ships too.
 
 ### A connected courier books its own waybill
 
-Couriers are connected in the marketplace's admin panel — Delhivery and
-Shiprocket today. Fulfilling with a **connected** `carrier` and **no**
+Couriers are connected in the marketplace's admin panel — Delhivery,
+Shiprocket and Shadowfax today. Fulfilling with a **connected** `carrier` and **no**
 `tracking_number` books the parcel and puts the waybill on the order — so the app can leave the tracking field empty and
 read `tracking_number` back from the response.
+
+`GET /delivery-partners` says which couriers are connected:
+`books_automatically: true`. For those, make the tracking number **optional**
+and say it will be filled in by the courier; for the rest, keep asking for it.
+
+```json
+{ "data": [
+  { "id": 5, "name": "Shadowfax", "has_tracking": true, "books_automatically": true },
+  { "id": 2, "name": "Blue Dart", "has_tracking": true, "books_automatically": false }
+] }
+```
 
 - Send a `tracking_number` and it is left alone. A seller who has a waybill
   already knows something the marketplace does not, and booking a second one
@@ -592,7 +603,7 @@ store, so each seller prices their own delivery.
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/shipping/zones` | Active zones, with their countries and states. |
-| GET | `/delivery-partners` | Couriers the marketplace approved, in the admin's own order: `id`, `name`, `has_tracking`. Feeds the carrier picker on the pack-and-ship screen. |
+| GET | `/delivery-partners` | Couriers the marketplace approved, in the admin's own order: `id`, `name`, `has_tracking`, `books_automatically`. Feeds the carrier picker on the pack-and-ship screen. |
 | GET | `/shipping/rates` | `?zone=`. Your rates **plus** the marketplace's fallbacks. |
 | POST | `/shipping/rates` | `shipping_zone_id, name, type, rate` + the optional bounds. |
 | PUT | `/shipping/rates/{id}` | |

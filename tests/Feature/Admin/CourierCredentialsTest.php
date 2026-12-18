@@ -126,3 +126,37 @@ test('a partner with no driver stays a label and a link', function () {
 
     expect($partner->fresh()->connection_error)->toContain('No courier selected');
 });
+
+test('a courier that can explain its refusal puts the reason on the row', function () {
+    Http::fake(['*' => Http::response(['detail' => 'Invalid token.'], 401)]);
+
+    $partner = DeliveryPartner::create([
+        'name' => 'Shadowfax Test', 'code' => 'shadowfax-test', 'driver' => 'shadowfax',
+        'credentials' => [
+            'token' => 'bad', 'pickup_name' => 'CFO', 'pickup_phone' => '9876543210',
+            'pickup_address' => '1 Road', 'pickup_pincode' => '395006',
+        ],
+    ]);
+
+    $this->post(route('admin.delivery-partners.test', $partner->id))->assertRedirect();
+
+    expect($partner->fresh()->connection_error)->toContain('Invalid token.');
+});
+
+test('clearing a plain field clears it, while a blank secret is kept', function () {
+    $partner = DeliveryPartner::create([
+        'name' => 'Shadowfax Test', 'code' => 'shadowfax-test', 'driver' => 'shadowfax',
+        'credentials' => ['token' => 'keep-me', 'environment' => 'staging', 'pickup_name' => 'CFO'],
+    ]);
+
+    $this->put(route('admin.delivery-partners.update', $partner->id), [
+        'name' => 'Shadowfax Test',
+        'driver' => 'shadowfax',
+        'credentials' => ['token' => '', 'environment' => '', 'pickup_name' => 'CFO'],
+    ])->assertRedirect();
+
+    $stored = $partner->fresh()->credentials;
+
+    expect($stored['token'])->toBe('keep-me')
+        ->and($stored)->not->toHaveKey('environment');
+});

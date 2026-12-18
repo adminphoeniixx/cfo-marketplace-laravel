@@ -403,7 +403,35 @@ test('the carrier picker lists the marketplace\'s active partners in order', fun
         ->assertJsonPath('data.0.name', 'Blue Dart')
         ->assertJsonPath('data.0.has_tracking', false)
         ->assertJsonPath('data.1.name', 'Delhivery')
-        ->assertJsonPath('data.1.has_tracking', true);
+        ->assertJsonPath('data.1.has_tracking', true)
+        ->assertJsonPath('data.0.books_automatically', false);
+});
+
+test('a courier connected with credentials says it books by itself', function () {
+    actingAsSeller();
+
+    DeliveryPartner::query()->delete();
+
+    DeliveryPartner::factory()->create([
+        'name' => 'Shadowfax', 'code' => 'sfx', 'position' => 1, 'is_active' => true,
+        'driver' => 'shadowfax',
+        'credentials' => [
+            'token' => 'sfx-token', 'pickup_name' => 'Warehouse', 'pickup_phone' => '9876543210',
+            'pickup_address' => '1 Road', 'pickup_city' => 'Surat', 'pickup_pincode' => '395006',
+        ],
+    ]);
+    // A driver chosen but no token yet books nothing, and must not claim to.
+    DeliveryPartner::factory()->create([
+        'name' => 'Delhivery', 'code' => 'dl', 'position' => 2, 'is_active' => true, 'driver' => 'delhivery',
+    ]);
+
+    config(['services.delhivery.token' => null]);
+
+    $this->getJson(route('api.seller.delivery-partners'))
+        ->assertOk()
+        ->assertJsonPath('data.0.name', 'Shadowfax')
+        ->assertJsonPath('data.0.books_automatically', true)
+        ->assertJsonPath('data.1.books_automatically', false);
 });
 
 test('an order carries a finished tracking link once it ships', function () {

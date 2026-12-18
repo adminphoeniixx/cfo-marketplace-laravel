@@ -107,6 +107,19 @@ return [
     ],
 
     /*
+    | Shadowfax — set up in the admin panel like the two above; these are only
+    | a fallback. The webhook secret is the exception: it is what Shadowfax
+    | 360 sends in the custom `Authorization` header (or put it in the URL as
+    | `?token=`), and unset refuses every push.
+    */
+    'shadowfax' => [
+        'token' => env('SHADOWFAX_API_TOKEN'),
+        // "staging" for dale.staging.shadowfax.in; anything else is production.
+        'environment' => env('SHADOWFAX_ENVIRONMENT'),
+        'webhook_token' => env('SHADOWFAX_WEBHOOK_TOKEN'),
+    ],
+
+    /*
     | Text messages, which here means the sign-in code and nothing else.
     |
     | Leave `SMS_DRIVER` at `log` and codes go to the log and come back as

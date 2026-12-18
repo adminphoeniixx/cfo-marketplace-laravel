@@ -4,6 +4,7 @@ One file per day's change. Each file says what changed, who has to act, and what
 
 | Date | What | Who acts |
 |---|---|---|
+| [15 Dec 2026](2026-12-15.md) | Shadowfax connected through its API; `books_automatically` on `GET /delivery-partners` so the seller app knows when to leave the tracking number empty | Seller app (small), admin |
 | [8 Dec 2026](2026-12-08.md) | `create-intent`/`verify` take `order_id`; Razorpay verify asks Razorpay before refusing a payment; each payment method says its `flow` (`cod` / `gateway` / `none`); `GET /payments/config` lists methods; cancel no longer opens duplicate requests, `has_pending_cancellation` on orders | Customer app |
 | [5 Nov 2026](2026-11-05.md) | Report a review (`POST /reviews/{id}/report`) + admin moderation; app-review demo login; `DELETE /me` erases personal data | Customer app, admin, whoever runs Dokploy |
 | [31 Oct 2026](2026-10-31.md) | Payment gateways (Razorpay, Cashfree) switched and keyed from the admin panel; `GET /payments/config` | Customer app, admin |

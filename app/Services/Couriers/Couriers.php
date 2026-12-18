@@ -24,7 +24,9 @@ class Couriers
      * it, so adding a courier is a client and an entry here rather than an
      * entry here, a client, and a forgotten input.
      *
-     * @var array<string, array{label: string, fields: array<string, array{label: string, secret: bool, help: string}>}>
+     * A field with `options` is a choice, not free text; '' is its default.
+     *
+     * @var array<string, array{label: string, fields: array<string, array{label: string, secret: bool, help: string, options?: array<string, string>}>}>
      */
     public const DRIVERS = [
         'delhivery' => [
@@ -67,6 +69,50 @@ class Couriers
                 ],
             ],
         ],
+        'shadowfax' => [
+            'label' => 'Shadowfax',
+            'fields' => [
+                'token' => [
+                    'label' => 'API token',
+                    'secret' => true,
+                    'help' => 'Shadowfax 360 → Integrations. Paste the token alone, without the word "Token".',
+                ],
+                'environment' => [
+                    'label' => 'Environment',
+                    'secret' => false,
+                    'help' => 'Must match the token: Shadowfax 360 lists a staging and a production token side by side.',
+                    'options' => [
+                        '' => 'Production — real pickups',
+                        'staging' => 'Staging — test only, no rider comes',
+                    ],
+                ],
+                'pickup_name' => [
+                    'label' => 'Pickup contact name',
+                    'secret' => false,
+                    'help' => 'Who the rider asks for. Also printed as the sender.',
+                ],
+                'pickup_phone' => [
+                    'label' => 'Pickup phone',
+                    'secret' => false,
+                    'help' => 'Ten digits. The rider calls this number.',
+                ],
+                'pickup_address' => [
+                    'label' => 'Pickup address',
+                    'secret' => false,
+                    'help' => 'The full street address parcels are collected from. Failed deliveries come back here.',
+                ],
+                'pickup_city' => [
+                    'label' => 'Pickup city',
+                    'secret' => false,
+                    'help' => '',
+                ],
+                'pickup_pincode' => [
+                    'label' => 'Pickup pincode',
+                    'secret' => false,
+                    'help' => 'Six digits. Shadowfax refuses a booking whose pickup pincode it does not serve.',
+                ],
+            ],
+        ],
     ];
 
     /**
@@ -83,6 +129,7 @@ class Couriers
         return match ($partner->driver) {
             'delhivery' => self::delhivery($credentials),
             'shiprocket' => self::shiprocket($credentials),
+            'shadowfax' => self::shadowfax($credentials),
             default => null,
         };
     }
@@ -145,6 +192,38 @@ class Couriers
             email: $email,
             password: $password,
             pickupLocation: self::value($credentials, 'pickup_location') ?? self::config('shiprocket', 'pickup_location'),
+        );
+    }
+
+    /**
+     * Shadowfax wants the pickup address on every booking, so a token without
+     * one is as incomplete as no token at all.
+     *
+     * @param  array<string, mixed>  $credentials
+     */
+    private static function shadowfax(array $credentials): ?ShadowfaxClient
+    {
+        $get = fn (string $key) => self::value($credentials, $key) ?? self::config('shadowfax', $key);
+
+        $token = $get('token');
+        $pickup = [
+            'name' => $get('pickup_name'),
+            'phone' => $get('pickup_phone'),
+            'address' => $get('pickup_address'),
+            'city' => $get('pickup_city'),
+            'pincode' => $get('pickup_pincode'),
+        ];
+
+        if ($token === null || in_array(null, [$pickup['name'], $pickup['phone'], $pickup['address'], $pickup['pincode']], true)) {
+            return null;
+        }
+
+        $staging = mb_strtolower(trim((string) $get('environment'))) === 'staging';
+
+        return new ShadowfaxClient(
+            token: $token,
+            pickup: $pickup,
+            baseUrl: $staging ? ShadowfaxClient::STAGING_URL : ShadowfaxClient::PRODUCTION_URL,
         );
     }
 

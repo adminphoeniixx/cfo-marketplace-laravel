@@ -15,6 +15,24 @@ with both.
 
 ---
 
+## 2026-12-15 — the courier picker says which couriers book themselves
+
+### Added
+
+- **`books_automatically` on `GET /delivery-partners`.** `true` when the
+  courier is connected in the admin panel with working credentials (Shadowfax
+  is the first live one). Fulfilling with that `carrier` and **no**
+  `tracking_number` books the parcel, and the waybill comes back in the
+  fulfil response's `tracking_number`. **What an app must do:** when the picked
+  courier has `books_automatically: true`, make the tracking number optional
+  (hint: "Filled in by the courier") and do not send one unless the seller
+  typed it. Sending a tracking number skips the booking. Couriers with `false`
+  work exactly as before.
+- **Shadowfax** can be connected in the admin panel. Nothing changes in the API
+  for it; labels still come from `GET /orders/{id}/label`.
+
+---
+
 ## 2026-10-29 — sellers set the cost, the marketplace sets the price
 
 ### Changed

@@ -6,6 +6,7 @@ use App\Actions\Shipping\ApplyTracking;
 use App\Http\Controllers\Controller;
 use App\Models\DeliveryPartner;
 use App\Models\Order;
+use App\Services\Couriers\ShadowfaxClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -109,6 +110,42 @@ class CourierWebhookController extends Controller
     }
 
     /**
+     * Shadowfax, which pushes one event per call in its 13-field default
+     * payload and authenticates with a static `Authorization` header set in
+     * Shadowfax 360 — or the `?token=` in the URL, for whoever prefers that.
+     */
+    public function shadowfax(Request $request, ApplyTracking $apply): JsonResponse
+    {
+        if (! $this->authorised($request, (string) config('services.shadowfax.webhook_token'))) {
+            return response()->json(['message' => 'Not for you.'], 401);
+        }
+
+        $waybill = (string) ($request->input('awb_number') ?? '');
+        $order = $this->orderFor($waybill, 'shadowfax');
+
+        if ($order === null) {
+            return response()->json(['message' => 'No such parcel here.']);
+        }
+
+        $event = (string) $request->input('event', '');
+        $display = (string) ($request->input('status') ?: $event);
+
+        $apply->handle($order, [
+            'status' => ShadowfaxClient::normalise($event),
+            'raw_status' => $display,
+            // One event per push, so the push itself is the scan.
+            'scans' => [[
+                'status' => $display,
+                'instructions' => $request->input('comments'),
+                'location' => $request->input('current_location'),
+                'at' => $request->input('event_timestamp'),
+            ]],
+        ]);
+
+        return response()->json(['message' => 'Noted.']);
+    }
+
+    /**
      * The order a waybill belongs to, if this marketplace booked it.
      *
      * Scoped to orders still worth updating, because a waybill is only unique
@@ -183,10 +220,26 @@ class CourierWebhookController extends Controller
             return false;
         }
 
-        $given = (string) ($request->header('x-api-key')
-            ?? $request->bearerToken()
-            ?? $request->query('token', ''));
+        // A bare `Authorization` value, or one prefixed "Token", is how
+        // Shadowfax 360 sends the static header it lets you configure.
+        $raw = trim((string) $request->header('Authorization', ''));
+        $plain = $raw === '' ? null : (preg_replace('/^(token|bearer)\s+/i', '', $raw) ?: null);
 
-        return hash_equals($expected, $given);
+        // Any one place carrying the secret is enough: a courier that sends an
+        // unrelated header of its own must not hide a correct `?token=`.
+        $candidates = [
+            $request->header('x-api-key'),
+            $request->bearerToken(),
+            $plain,
+            $request->query('token'),
+        ];
+
+        foreach ($candidates as $given) {
+            if (is_string($given) && $given !== '' && hash_equals($expected, $given)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

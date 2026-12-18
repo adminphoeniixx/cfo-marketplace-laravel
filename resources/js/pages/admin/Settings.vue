@@ -20,6 +20,8 @@ type DeliveryPartner = {
     support_phone: string | null;
     driver: string | null;
     credentials_set: string[];
+    /** Non-secret connection fields (pickup address, environment), with values. */
+    settings: Record<string, string>;
     connected_at: string | null;
     connection_error: string | null;
     notes: string | null;
@@ -38,7 +40,12 @@ const props = defineProps<{
             label: string;
             fields: Record<
                 string,
-                { label: string; secret: boolean; help: string }
+                {
+                    label: string;
+                    secret: boolean;
+                    help: string;
+                    options?: Record<string, string>;
+                }
             >;
         }
     >;
@@ -131,6 +138,24 @@ const driverFields = computed(() =>
 const alreadySet = (key: string) =>
     (editingPartner.value?.credentials_set ?? []).includes(key);
 
+/** "Shadowfax · Staging" — which API this row talks to, without opening it. */
+const connectionLabel = (partner: DeliveryPartner) => {
+    if (!partner.driver) {
+        return null;
+    }
+
+    const driver = props.courierDrivers[partner.driver];
+    const env = driver?.fields.environment?.options;
+
+    if (!env) {
+        return `API · ${driver?.label ?? partner.driver}`;
+    }
+
+    return partner.settings?.environment === 'staging'
+        ? 'API · Staging (test)'
+        : 'API · Production';
+};
+
 const testPartner = (partner: DeliveryPartner) =>
     router.post(
         `/admin/settings/delivery-partners/${partner.id}/test`,
@@ -158,9 +183,9 @@ const openPartner = (partner: DeliveryPartner | null) => {
         is_active: partner?.is_active ?? true,
         position: partner?.position ?? 0,
         driver: partner?.driver ?? '',
-        // Never prefilled: a secret is written once and shown back as the fact
-        // that it exists.
-        credentials: {},
+        // Secrets are never prefilled — a secret is written once and shown back
+        // as the fact that it exists. Everything else opens as it is stored.
+        credentials: { ...(partner?.settings ?? {}) },
     });
 
     showPartner.value = true;
@@ -313,6 +338,160 @@ const destroyPartner = (partner: DeliveryPartner) =>
                 </PCard>
 
                 <!--
+                | In the wide column on purpose. Each row carries up to five
+                | actions and, for a connected courier, the courier's own
+                | reason for refusing — in the side column that squeezed the
+                | name to "S…" and the reason to one word per line.
+                -->
+                <PCard
+                    title="Delivery partners"
+                    subtitle="Couriers staff can pick when fulfilling an order"
+                >
+                    <template #actions>
+                        <PButton size="slim" @click="openPartner(null)">
+                            Add partner
+                        </PButton>
+                    </template>
+
+                    <p
+                        v-if="unlistedPartners.length"
+                        class="mb-3 text-xs text-[#8a8a8a]"
+                    >
+                        Also on past orders, but not in this list:
+                        {{ unlistedPartners.join(', ') }}
+                    </p>
+
+                    <ul
+                        v-if="deliveryPartners.length"
+                        class="divide-y divide-[#f0f0f0] dark:divide-[#2a2a2a]"
+                    >
+                        <li
+                            v-for="partner in deliveryPartners"
+                            :key="partner.id"
+                            class="py-3 first:pt-0 last:pb-0"
+                        >
+                            <div
+                                class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2"
+                            >
+                                <div class="min-w-0 flex-1 basis-56">
+                                    <p
+                                        class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium text-[#303030] dark:text-[#e3e3e3]"
+                                    >
+                                        <span>{{ partner.name }}</span>
+                                        <PBadge
+                                            v-if="!partner.is_active"
+                                            tone="neutral"
+                                            >Hidden</PBadge
+                                        >
+                                        <!--
+                                        | Three states worth telling apart: not
+                                        | connected at all, connected and
+                                        | proven, and credentials nobody has
+                                        | proven — which is exactly how a
+                                        | courier that accepts a booking and
+                                        | delivers nothing looks.
+                                        -->
+                                        <PBadge
+                                            v-if="
+                                                partner.driver &&
+                                                partner.connected_at
+                                            "
+                                            tone="success"
+                                            >Connected</PBadge
+                                        >
+                                        <PBadge
+                                            v-else-if="
+                                                partner.driver &&
+                                                partner.connection_error
+                                            "
+                                            tone="critical"
+                                            >Not connected</PBadge
+                                        >
+                                        <PBadge
+                                            v-else-if="partner.driver"
+                                            tone="warning"
+                                            >Untested</PBadge
+                                        >
+                                    </p>
+                                    <p class="mt-0.5 text-xs text-[#8a8a8a]">
+                                        <template
+                                            v-if="connectionLabel(partner)"
+                                        >
+                                            {{ connectionLabel(partner) }} ·
+                                        </template>
+                                        {{
+                                            partner.tracking_url
+                                                ? 'Tracking link set'
+                                                : 'No tracking link'
+                                        }}
+                                        · {{ number(partner.orders_count) }}
+                                        shipment(s)
+                                        <template v-if="partner.support_phone">
+                                            · {{ partner.support_phone }}
+                                        </template>
+                                    </p>
+                                </div>
+
+                                <div class="flex flex-wrap gap-1.5">
+                                    <PButton
+                                        size="slim"
+                                        @click="openPartner(partner)"
+                                        >Edit</PButton
+                                    >
+                                    <PButton
+                                        v-if="partner.driver"
+                                        size="slim"
+                                        @click="testPartner(partner)"
+                                        >Test</PButton
+                                    >
+                                    <!--
+                                    | The morning run books a van every day;
+                                    | this is the afternoon somebody packs
+                                    | twenty more and does not want them
+                                    | sitting until tomorrow.
+                                    -->
+                                    <PButton
+                                        v-if="partner.driver"
+                                        size="slim"
+                                        @click="pickupPartner(partner)"
+                                        >Pickup</PButton
+                                    >
+                                    <PButton
+                                        size="slim"
+                                        @click="togglePartner(partner)"
+                                    >
+                                        {{
+                                            partner.is_active
+                                                ? 'Hide'
+                                                : 'Activate'
+                                        }}
+                                    </PButton>
+                                    <PButton
+                                        size="slim"
+                                        variant="critical"
+                                        :disabled="partner.orders_count > 0"
+                                        @click="destroyPartner(partner)"
+                                        >Delete</PButton
+                                    >
+                                </div>
+                            </div>
+
+                            <!-- Full width, so the reason reads as a sentence. -->
+                            <p
+                                v-if="partner.connection_error"
+                                class="mt-2 rounded-md bg-[#fff1f0] px-2.5 py-1.5 text-xs text-[#8e1f0b] dark:bg-[#3a1512] dark:text-[#ffb4a8]"
+                            >
+                                {{ partner.connection_error }}
+                            </p>
+                        </li>
+                    </ul>
+
+                    <p v-else class="text-[13px] text-[#8a8a8a]">
+                        No delivery partners yet.
+                    </p>
+                </PCard>
+
+                <!--
                 | Who the marketplace is on its own invoice.
                 |
                 | The commission invoice is the one document the marketplace
@@ -436,141 +615,6 @@ const destroyPartner = (partner: DeliveryPartner) =>
                     />
                 </PCard>
 
-                <PCard
-                    title="Delivery partners"
-                    subtitle="Couriers staff can pick when fulfilling an order"
-                >
-                    <template #actions>
-                        <PButton size="slim" @click="openPartner(null)">
-                            Add partner
-                        </PButton>
-                    </template>
-
-                    <p
-                        v-if="unlistedPartners.length"
-                        class="mb-3 text-xs text-[#8a8a8a]"
-                    >
-                        Also on past orders, but not in this list:
-                        {{ unlistedPartners.join(', ') }}
-                    </p>
-
-                    <ul
-                        v-if="deliveryPartners.length"
-                        class="divide-y divide-[#f0f0f0] dark:divide-[#2a2a2a]"
-                    >
-                        <li
-                            v-for="partner in deliveryPartners"
-                            :key="partner.id"
-                            class="flex flex-wrap items-center gap-3 py-2.5 first:pt-0 last:pb-0"
-                        >
-                            <div class="min-w-0 flex-1">
-                                <!--
-                                | Wraps rather than overflows. A courier whose
-                                | name and status badge are wider than the
-                                | column used to run underneath the buttons,
-                                | which put "Untested" — the one word on this
-                                | row worth reading — behind "Edit".
-                                -->
-                                <p
-                                    class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium text-[#303030] dark:text-[#e3e3e3]"
-                                >
-                                    <span class="min-w-0 truncate">{{
-                                        partner.name
-                                    }}</span>
-                                    <PBadge
-                                        v-if="!partner.is_active"
-                                        tone="neutral"
-                                        >Hidden</PBadge
-                                    >
-                                    <!--
-                                    | Three states worth telling apart: not
-                                    | connected at all, connected and proven,
-                                    | and credentials nobody has tested — which
-                                    | is exactly how a courier that accepts a
-                                    | booking and delivers nothing looks.
-                                    -->
-                                    <PBadge
-                                        v-if="
-                                            partner.driver &&
-                                            partner.connected_at
-                                        "
-                                        tone="success"
-                                        >Connected</PBadge
-                                    >
-                                    <PBadge
-                                        v-else-if="partner.driver"
-                                        tone="warning"
-                                        >Untested</PBadge
-                                    >
-                                </p>
-                                <p class="truncate text-xs text-[#8a8a8a]">
-                                    {{
-                                        partner.tracking_url
-                                            ? 'Tracking link configured'
-                                            : 'No tracking link'
-                                    }}
-                                    · {{ number(partner.orders_count) }}
-                                    shipment(s)
-                                    <template v-if="partner.support_phone">
-                                        · {{ partner.support_phone }}
-                                    </template>
-                                </p>
-                                <p
-                                    v-if="partner.connection_error"
-                                    class="text-xs text-[#e51c00]"
-                                >
-                                    {{ partner.connection_error }}
-                                </p>
-                            </div>
-                            <!-- Never squeezed: the actions are fixed width. -->
-                            <div class="flex shrink-0 gap-1.5">
-                                <PButton
-                                    size="slim"
-                                    @click="openPartner(partner)"
-                                    >Edit</PButton
-                                >
-                                <PButton
-                                    v-if="partner.driver"
-                                    size="slim"
-                                    @click="testPartner(partner)"
-                                    >Test</PButton
-                                >
-                                <!--
-                                | The morning run books a van every day; this
-                                | is the afternoon somebody packs twenty more
-                                | and does not want them sitting until
-                                | tomorrow.
-                                -->
-                                <PButton
-                                    v-if="partner.driver"
-                                    size="slim"
-                                    @click="pickupPartner(partner)"
-                                    >Pickup</PButton
-                                >
-                                <PButton
-                                    size="slim"
-                                    @click="togglePartner(partner)"
-                                >
-                                    {{
-                                        partner.is_active ? 'Hide' : 'Activate'
-                                    }}
-                                </PButton>
-                                <PButton
-                                    size="slim"
-                                    variant="critical"
-                                    :disabled="partner.orders_count > 0"
-                                    @click="destroyPartner(partner)"
-                                    >Delete</PButton
-                                >
-                            </div>
-                        </li>
-                    </ul>
-
-                    <p v-else class="text-[13px] text-[#8a8a8a]">
-                        No delivery partners yet.
-                    </p>
-                </PCard>
-
                 <PCard title="Order handling">
                     <PCheckbox
                         v-model="form.auto_approve_cancellations"
@@ -650,18 +694,32 @@ const destroyPartner = (partner: DeliveryPartner) =>
                 v-if="partnerForm.driver"
                 class="space-y-3 rounded-lg bg-[#f7f7f7] p-3 dark:bg-[#282828]"
             >
-                <PTextField
-                    v-for="(field, key) in driverFields"
-                    :key="key"
-                    v-model="partnerForm.credentials[key]"
-                    :label="field.label"
-                    :autocomplete="field.secret ? 'new-password' : 'off'"
-                    :type="field.secret ? 'password' : 'text'"
-                    :placeholder="
-                        alreadySet(key) ? '•••••••• (leave blank to keep)' : ''
-                    "
-                    :help-text="field.help"
-                />
+                <template v-for="(field, key) in driverFields" :key="key">
+                    <PSelect
+                        v-if="field.options"
+                        v-model="partnerForm.credentials[key]"
+                        :label="field.label"
+                        :options="
+                            Object.entries(field.options).map(
+                                ([value, label]) => ({ value, label }),
+                            )
+                        "
+                        :help-text="field.help"
+                    />
+                    <PTextField
+                        v-else
+                        v-model="partnerForm.credentials[key]"
+                        :label="field.label"
+                        :autocomplete="field.secret ? 'new-password' : 'off'"
+                        :type="field.secret ? 'password' : 'text'"
+                        :placeholder="
+                            field.secret && alreadySet(key)
+                                ? '•••••••• saved — leave blank to keep'
+                                : ''
+                        "
+                        :help-text="field.help"
+                    />
+                </template>
                 <p class="text-xs text-[#8a8a8a]">
                     Stored encrypted. Save, then press Test — nothing is shipped
                     by testing.
