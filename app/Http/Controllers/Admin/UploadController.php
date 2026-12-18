@@ -12,7 +12,7 @@ use RuntimeException;
 class UploadController extends Controller
 {
     /** Folders the admin UI is allowed to write into. */
-    public const FOLDERS = ['products', 'categories', 'vendors'];
+    public const FOLDERS = ['products', 'categories', 'vendors', 'banners'];
 
     /**
      * Push an image to BunnyCDN and hand back the stored path plus a URL the

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Banner;
 use App\Models\Category;
 use App\Services\BunnyCdn;
 use Illuminate\Http\Client\ConnectionException;
@@ -52,6 +53,24 @@ test('an image is pushed to bunny and its path returned', function () {
     Http::assertSent(fn ($request) => $request->method() === 'PUT'
         && str_starts_with($request->url(), 'https://storage.bunnycdn.com/test-zone/cfo/products/')
         && $request->header('AccessKey') === ['test-key']);
+});
+
+test('a home banner image can be uploaded, and admin shows it back', function () {
+    actingAsAdmin();
+
+    Http::fake(['storage.bunnycdn.com/*' => Http::response('', 201)]);
+
+    $path = $this->post(route('admin.uploads.store'), [
+        'file' => UploadedFile::fake()->image('banner.jpg', 1200, 500),
+        'folder' => 'banners',
+    ])->assertOk()->json('path');
+
+    expect($path)->toStartWith('cfo/banners/');
+
+    Banner::create(['title' => 'CFO', 'image_path' => $path, 'position' => 0, 'is_active' => true]);
+
+    $this->get(route('admin.content.index'))
+        ->assertInertia(fn ($page) => $page->where('banners.0.image_url', 'https://test-zone.b-cdn.net/'.$path));
 });
 
 test('only images in whitelisted folders are accepted', function () {

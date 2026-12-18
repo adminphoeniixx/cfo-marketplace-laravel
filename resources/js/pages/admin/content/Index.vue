@@ -12,12 +12,14 @@ import PSelect from '@/components/admin/PSelect.vue';
 import PTable from '@/components/admin/PTable.vue';
 import PTextarea from '@/components/admin/PTextarea.vue';
 import PTextField from '@/components/admin/PTextField.vue';
+import { compressImage } from '@/lib/compressImage';
 
 type Banner = {
     id: number;
     title: string;
     subtitle: string | null;
     image_path: string | null;
+    image_url: string | null;
     deeplink_route: string | null;
     deeplink_params: Record<string, unknown>;
     position: number;
@@ -81,7 +83,59 @@ const openBanner = (banner: Banner | null) => {
         ends_at: banner?.ends_at ?? '',
     });
 
+    bannerPreview.value = banner?.image_url ?? '';
+    bannerUploadError.value = '';
     bannerOpen.value = true;
+};
+
+/* The image goes to the CDN first; the form keeps only its stored path. */
+const bannerPreview = ref('');
+const bannerFile = ref<HTMLInputElement | null>(null);
+const bannerUploading = ref(false);
+const bannerUploadError = ref('');
+
+const uploadBannerImage = async (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+
+    if (!file) {
+        return;
+    }
+
+    bannerUploading.value = true;
+    bannerUploadError.value = '';
+
+    try {
+        const body = new FormData();
+        body.append('file', await compressImage(file));
+        body.append('folder', 'banners');
+
+        const response = await fetch('/admin/uploads', {
+            method: 'POST',
+            body,
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
+
+        if (!response.ok) {
+            const payload = await response.json().catch(() => ({}));
+
+            throw new Error(
+                payload.message ?? `Upload failed (${response.status})`,
+            );
+        }
+
+        const { path, url } = await response.json();
+
+        bannerForm.image_path = path;
+        bannerPreview.value = url;
+    } catch (error) {
+        bannerUploadError.value =
+            error instanceof Error ? error.message : 'Upload failed.';
+    } finally {
+        bannerUploading.value = false;
+        input.value = '';
+    }
 };
 
 const submitBanner = () => {
@@ -375,13 +429,45 @@ const topics = [
                 placeholder="Up to 40% off handloom"
                 :error="bannerForm.errors.subtitle"
             />
-            <PTextField
-                v-model="bannerForm.image_path"
-                label="Image path"
-                placeholder="cfo/banners/festive.jpg"
-                :error="bannerForm.errors.image_path"
-                help-text="The path in the storage zone, not a URL — the app is handed a signed one."
-            />
+            <div>
+                <PTextField
+                    v-model="bannerForm.image_path"
+                    label="Image"
+                    placeholder="Upload an image, or paste its path"
+                    :error="bannerForm.errors.image_path"
+                    help-text="Wide works best, about 1200 × 500. Keep the left side plain: the title is written over it."
+                    @update:model-value="bannerPreview = ''"
+                />
+                <div class="mt-2 flex items-center gap-2">
+                    <PButton
+                        size="slim"
+                        :loading="bannerUploading"
+                        :disabled="bannerUploading"
+                        @click="bannerFile?.click()"
+                    >
+                        {{ bannerUploading ? 'Uploading…' : 'Upload image' }}
+                    </PButton>
+                    <input
+                        ref="bannerFile"
+                        type="file"
+                        accept="image/*"
+                        class="hidden"
+                        @change="uploadBannerImage"
+                    />
+                    <span
+                        v-if="bannerUploadError"
+                        class="text-xs text-[#e51c00]"
+                    >
+                        {{ bannerUploadError }}
+                    </span>
+                </div>
+                <img
+                    v-if="bannerPreview"
+                    :src="bannerPreview"
+                    alt=""
+                    class="mt-3 aspect-[12/5] w-full rounded-lg border border-[#e3e3e3] object-cover dark:border-[#3a3a3a]"
+                />
+            </div>
             <PTextField
                 v-model="bannerForm.deeplink_route"
                 label="Opens"

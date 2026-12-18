@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Banner;
 use App\Models\Faq;
 use App\Models\LegalPage;
+use App\Services\BunnyCdn;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -33,6 +34,7 @@ class AppContentController extends Controller
                         'id', 'title', 'subtitle', 'image_path', 'deeplink_route',
                         'position', 'is_active',
                     ]),
+                    'image_url' => BunnyCdn::display($banner->image_path),
                     'deeplink_params' => (array) ($banner->deeplink_params ?? []),
                     'starts_at' => $banner->starts_at?->toDateString(),
                     'ends_at' => $banner->ends_at?->toDateString(),
