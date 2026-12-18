@@ -61,6 +61,7 @@ Route::prefix('webhooks/couriers')->name('api.webhooks.couriers.')
         Route::post('shiprocket', [CourierWebhookController::class, 'shiprocket'])->name('shiprocket');
         Route::post('delhivery', [CourierWebhookController::class, 'delhivery'])->name('delhivery');
         Route::post('shadowfax', [CourierWebhookController::class, 'shadowfax'])->name('shadowfax');
+        Route::post('shipway', [CourierWebhookController::class, 'shipway'])->name('shipway');
     });
 
 /*

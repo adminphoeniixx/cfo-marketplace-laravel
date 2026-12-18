@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DeliveryPartner;
 use App\Models\Order;
 use App\Services\Couriers\ShadowfaxClient;
+use App\Services\Couriers\ShipwayClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -140,6 +141,47 @@ class CourierWebhookController extends Controller
                 'location' => $request->input('current_location'),
                 'at' => $request->input('event_timestamp'),
             ]],
+        ]);
+
+        return response()->json(['message' => 'Noted.']);
+    }
+
+    /**
+     * Shipway, which pushes the current status with the scan history so far,
+     * and authenticates only with what is in the callback URL — so the secret
+     * is the `?token=` there.
+     */
+    public function shipway(Request $request, ApplyTracking $apply): JsonResponse
+    {
+        if (! $this->authorised($request, (string) config('services.shipway.webhook_token'))) {
+            return response()->json(['message' => 'Not for you.'], 401);
+        }
+
+        $input = (array) $request->input('api_input', []);
+        $waybill = (string) ($request->input('awbno') ?? $input['awbno'] ?? '');
+        $order = $this->orderFor($waybill, 'shipway');
+
+        if ($order === null) {
+            return response()->json(['message' => 'No such parcel here.']);
+        }
+
+        $code = (string) ($request->input('current_status') ?? $input['current_status'] ?? '');
+        $display = (string) ($request->input('scans_current_status') ?: ($input['current_status_desc'] ?? $code));
+
+        // Their scans arrive keyed "0", "1"… newest first.
+        $scans = array_values(array_filter((array) ($input['scans'] ?? []), 'is_array'));
+
+        $apply->handle($order, [
+            'status' => ShipwayClient::normalise($code),
+            'raw_status' => $display,
+            'scans' => $scans === []
+                ? [['status' => $display, 'instructions' => null, 'location' => null, 'at' => $request->input('status_time')]]
+                : array_map(fn (array $scan) => [
+                    'status' => $scan['status'] ?? null,
+                    'instructions' => null,
+                    'location' => $scan['location'] ?? null,
+                    'at' => $scan['time'] ?? null,
+                ], $scans),
         ]);
 
         return response()->json(['message' => 'Noted.']);

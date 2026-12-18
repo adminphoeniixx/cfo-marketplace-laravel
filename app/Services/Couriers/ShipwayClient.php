@@ -1,0 +1,463 @@
+<?php
+
+namespace App\Services\Couriers;
+
+use App\Models\Order;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+
+/**
+ * Shipway, an aggregator: one account books with whichever of its couriers
+ * (Delhivery, Xpressbees, Ekart…) it recommends, or the one named here.
+ *
+ * Documented at apidocs.shipway.com. What sets it apart, all handled here:
+ *
+ * - **Basic auth**: the Shipway login email and the License Key from
+ *   Shipway → Profile → Manage profile. No token to fetch or refresh.
+ * - **Booking and waybill in one call.** "Push order with label generation"
+ *   creates the order, assigns an AWB and hands back the label's link in the
+ *   same answer. The link is never offered again, so it is kept for `label()`.
+ * - **Pickup is a manifest**, made from *order ids*, not waybills.
+ * - **There is no cancel API.** A booking is called off in the Shipway panel,
+ *   so `cancel()` answers false and the caller leaves the waybill alone.
+ */
+class ShipwayClient implements CourierClient, ExplainsPing
+{
+    public const BASE_URL = 'https://app.shipway.com/api';
+
+    /**
+     * Their shipment status codes, in this marketplace's words.
+     *
+     * Public because the webhook needs it without credentials. The R-codes
+     * are customer returns (reverse pickups), which this marketplace does not
+     * book through Shipway, so they are left to the default.
+     */
+    public const STATUS_MAP = [
+        'SCH' => 'booked',
+        'NFI' => 'booked',
+        'RSCH' => 'booked',
+        'PKP' => 'in_transit',
+        'INT' => 'in_transit',
+        'OOD' => 'out_for_delivery',
+        'OFD' => 'out_for_delivery',
+        'DEL' => 'delivered',
+        'UND' => 'undelivered',
+        'ONH' => 'undelivered',
+        'PKF' => 'undelivered',
+        'RTO' => 'returning',
+        'RTD' => 'returned',
+        'CAN' => 'cancelled',
+        'PCAN' => 'cancelled',
+        'LOST' => 'lost',
+    ];
+
+    /** Why the last ping failed, for the panel. Null after a good one. */
+    private ?string $pingFailure = null;
+
+    /**
+     * @param  string|null  $carrierId  A Shipway carrier id; null lets Shipway pick.
+     */
+    public function __construct(
+        private readonly string $email,
+        private readonly string $licenseKey,
+        private readonly string $warehouseId,
+        private readonly ?string $returnWarehouseId = null,
+        private readonly ?string $carrierId = null,
+        private readonly string $baseUrl = self::BASE_URL,
+        private readonly int $connectTimeout = 5,
+        private readonly int $timeout = 30,
+    ) {}
+
+    /** Their code for a parcel's state, in ours. Unknown codes are still moving. */
+    public static function normalise(string $code): string
+    {
+        return self::STATUS_MAP[mb_strtoupper(trim($code))] ?? 'in_transit';
+    }
+
+    /**
+     * List the warehouses: a GET that changes nothing, refuses a bad login,
+     * and proves the warehouse id typed into the panel is one of theirs.
+     */
+    public function ping(): bool
+    {
+        $this->pingFailure = null;
+
+        try {
+            $response = $this->request()->get('/getwarehouses');
+        } catch (ConnectionException $e) {
+            $this->pingFailure = 'Could not reach Shipway: '.$e->getMessage();
+
+            return false;
+        }
+
+        if (in_array($response->status(), [401, 403], true)) {
+            $this->pingFailure = "Shipway rejected the email and License Key (HTTP {$response->status()}). Use the Shipway login email, and the License Key from Shipway → Profile → Manage profile.";
+
+            return false;
+        }
+
+        if (! $this->ok($response)) {
+            $this->pingFailure = 'Shipway answered HTTP '.$response->status().$this->detail($response).'.';
+
+            return false;
+        }
+
+        $warehouses = (array) $response->json('message');
+
+        if (! array_key_exists($this->warehouseId, $warehouses)) {
+            $known = collect($warehouses)
+                ->map(fn ($w, $id) => $id.' ('.mb_substr((string) (is_array($w) ? ($w['title'] ?? '') : ''), 0, 30).')')
+                ->take(5)
+                ->implode(', ');
+
+            $this->pingFailure = "Login works, but warehouse {$this->warehouseId} is not in this Shipway account. Yours: ".($known ?: 'none').'.';
+
+            return false;
+        }
+
+        return true;
+    }
+
+    public function pingFailure(): ?string
+    {
+        return $this->pingFailure;
+    }
+
+    /**
+     * Whether any of the account's couriers delivers to a pincode, asked once
+     * per payment type because that is how their API splits it.
+     *
+     * @return array{serviceable: bool, cod: bool, prepaid: bool, pickup: bool}|null
+     */
+    public function serviceability(string $pincode): ?array
+    {
+        $served = [];
+
+        foreach (['P' => 'prepaid', 'C' => 'cod'] as $type => $key) {
+            try {
+                $response = $this->request()->get('/pincodeserviceable', [
+                    'pincode' => $pincode,
+                    'payment_type' => $type,
+                ]);
+            } catch (ConnectionException $e) {
+                Log::warning('Shipway unreachable for a serviceability check.', [
+                    'pincode' => $pincode, 'error' => $e->getMessage(),
+                ]);
+
+                return null;
+            }
+
+            if ($response->failed()) {
+                return null;
+            }
+
+            $served[$key] = (int) $response->json('success') === 1
+                && is_array($response->json('message'))
+                && $response->json('message') !== [];
+        }
+
+        $any = $served['prepaid'] || $served['cod'];
+
+        return ['serviceable' => $any, 'cod' => $served['cod'], 'prepaid' => $served['prepaid'], 'pickup' => $any];
+    }
+
+    /**
+     * Book one order and hand back its waybill.
+     *
+     * @param  array<string, mixed>  $overrides  Weight in grams, dimensions in cm.
+     *
+     * @throws RuntimeException When Shipway refuses or cannot be reached.
+     */
+    public function createShipment(Order $order, array $overrides = []): string
+    {
+        $address = (array) $order->shipping_address;
+        $isCod = $order->isPayOnDelivery() && $order->payment_status !== 'paid';
+        $phone = $this->phone((string) ($address['phone'] ?? $order->phone ?? ''));
+
+        $line = [
+            'firstname' => mb_substr((string) ($address['first_name'] ?? 'Customer'), 0, 60),
+            'lastname' => mb_substr((string) ($address['last_name'] ?? ''), 0, 60),
+            'address' => (string) ($address['address_line1'] ?? ''),
+            'address2' => (string) ($address['address_line2'] ?? ''),
+            'city' => (string) ($address['city'] ?? ''),
+            'state' => (string) ($address['state'] ?? ''),
+            'country' => (string) ($address['country'] ?? 'India'),
+            'phone' => $phone,
+            'zipcode' => (string) ($address['postcode'] ?? ''),
+        ];
+
+        $payload = [
+            'order_id' => $order->number,
+            'warehouse_id' => $this->warehouseId,
+            'return_warehouse_id' => $this->returnWarehouseId ?: $this->warehouseId,
+            'products' => $order->items->map(fn ($item) => [
+                'product' => (string) $item->name,
+                'price' => (string) round((float) $item->unit_price, 2),
+                'product_code' => mb_substr((string) ($item->sku ?: 'SKU-'.$item->id), 0, 100),
+                'product_quantity' => (string) (int) $item->quantity,
+                'discount' => '0',
+            ])->values()->all(),
+            // P prepaid, C cash. Taxes 0 tells Shipway the prices already
+            // include tax, which ours do.
+            'payment_type' => $isCod ? 'C' : 'P',
+            'taxes' => '0',
+            'order_total' => (string) round((float) $order->grand_total, 2),
+            'email' => (string) ($order->email ?? ''),
+            'order_weight' => (string) (float) ($overrides['weight'] ?? 500),
+            'box_length' => (string) (int) ($overrides['length'] ?? 20),
+            'box_breadth' => (string) (int) ($overrides['width'] ?? 15),
+            'box_height' => (string) (int) ($overrides['height'] ?? 10),
+            'order_date' => ($order->placed_at ?? $order->created_at ?? now())->format('Y-m-d H:i:s'),
+        ];
+
+        foreach (['billing', 'shipping'] as $side) {
+            foreach ($line as $field => $value) {
+                $payload["{$side}_{$field}"] = $value;
+            }
+        }
+
+        if ($this->carrierId !== null) {
+            $payload['carrier_id'] = (int) $this->carrierId;
+        }
+
+        try {
+            $response = $this->request()->post('/v2orders', $payload);
+        } catch (ConnectionException $e) {
+            throw new RuntimeException('Shipway could not be reached: '.$e->getMessage());
+        }
+
+        $waybill = $response->json('awb_response.AWB');
+
+        if ($response->successful() && $response->json('success') === true
+            && $response->json('awb_response.success') === true
+            && is_scalar($waybill) && (string) $waybill !== '') {
+            $label = $response->json('awb_response.shipping_url');
+
+            if (is_string($label) && $label !== '') {
+                Cache::put(self::labelKey((string) $waybill), $label, now()->addDays(30));
+            }
+
+            return (string) $waybill;
+        }
+
+        /*
+        | The same order pushed twice — a first attempt that timed out after
+        | Shipway had already booked it — is refused. Ask Shipway what it
+        | already holds for this order before calling that a failure.
+        */
+        $existing = $this->existingWaybill($order->number);
+
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        $why = $this->reason($response);
+
+        Log::error('Shipway refused a booking.', [
+            'order' => $order->number,
+            'status' => $response->status(),
+            'why' => $why,
+        ]);
+
+        throw new RuntimeException($why);
+    }
+
+    /**
+     * Where a parcel has got to.
+     *
+     * @return array{status: string, raw_status: string, location: string|null, updated_at: string|null, scans: list<array<string, mixed>>}|null
+     */
+    public function track(string $waybill): ?array
+    {
+        try {
+            $response = $this->request()->get('/tracking', [
+                'awb_numbers' => $waybill,
+                'tracking_history' => 1,
+            ]);
+        } catch (ConnectionException $e) {
+            Log::warning('Shipway unreachable while tracking.', [
+                'waybill' => $waybill, 'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        if ($response->failed() || ! is_array($response->json())) {
+            return null;
+        }
+
+        $row = collect((array) $response->json())
+            ->first(fn ($r) => is_array($r) && (string) ($r['awb'] ?? '') === $waybill);
+        $details = is_array($row) ? (array) ($row['tracking_details'] ?? []) : [];
+        $code = (string) ($details['shipment_status'] ?? '');
+
+        if ($code === '') {
+            return null;
+        }
+
+        $shipment = (array) (((array) ($details['shipment_details'] ?? []))[0] ?? []);
+        $events = array_values(array_filter((array) ($details['tracking_history'] ?? []), 'is_array'));
+        // The docs do not promise an order, so the newest is found, not assumed.
+        $latest = collect($events)->sortByDesc(fn (array $e) => (string) ($e['timestamp'] ?? ''))->first() ?? [];
+
+        return [
+            'status' => self::normalise($code),
+            'raw_status' => (string) ($shipment['current_status'] ?? $code),
+            'location' => is_string($latest['location'] ?? null) ? $latest['location'] : null,
+            'updated_at' => is_string($latest['timestamp'] ?? null) ? $latest['timestamp'] : null,
+            'scans' => array_map(fn (array $event) => [
+                'status' => $event['status'] ?? null,
+                'instructions' => $event['remarks'] ?? null,
+                'location' => $event['location'] ?? null,
+                'at' => $event['timestamp'] ?? null,
+            ], $events),
+        ];
+    }
+
+    /**
+     * The label link Shipway handed back at booking. They do not offer it
+     * again through the API, so a parcel booked elsewhere has none here.
+     */
+    public function label(string $waybill): ?string
+    {
+        $url = Cache::get(self::labelKey($waybill));
+
+        return is_string($url) && $url !== '' ? $url : null;
+    }
+
+    /**
+     * Manifest the parcels, which is how Shipway hands them to the courier
+     * for collection. Their manifest takes order ids, so the waybills are
+     * turned back into the order numbers they were booked under.
+     *
+     * @param  list<string>  $waybills
+     * @return array{scheduled: bool, reference: string|null, message: string|null}|null
+     */
+    public function schedulePickup(array $waybills, ?string $date = null): ?array
+    {
+        $orderIds = Order::query()
+            ->whereIn('tracking_number', $waybills)
+            ->pluck('number')
+            ->map(fn ($n) => (string) $n)
+            ->values()
+            ->all();
+
+        if ($orderIds === []) {
+            return ['scheduled' => false, 'reference' => null, 'message' => 'None of these parcels is an order here.'];
+        }
+
+        try {
+            $response = $this->request()->post('/Createmanifest/', ['order_ids' => $orderIds]);
+        } catch (ConnectionException $e) {
+            Log::warning('Shipway unreachable while manifesting.', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        $ok = $response->successful() && $response->json('status') === true;
+        $reference = $response->json('manifest ids');
+
+        return [
+            'scheduled' => $ok,
+            'reference' => is_scalar($reference) && (string) $reference !== '' ? (string) $reference : null,
+            'message' => $ok ? 'Manifested with Shipway.' : $this->reason($response),
+        ];
+    }
+
+    /**
+     * Shipway has no cancel API: a booking is called off in its own panel.
+     * False, so the caller leaves the waybill alone and says so.
+     */
+    public function cancel(string $waybill): bool
+    {
+        Log::info('Shipway has no cancel API; cancel this booking in the Shipway panel.', ['waybill' => $waybill]);
+
+        return false;
+    }
+
+    /** The waybill Shipway already holds for an order number, if any. */
+    private function existingWaybill(string $orderNumber): ?string
+    {
+        try {
+            $response = $this->request()->get('/getorders', ['orderid' => $orderNumber]);
+        } catch (ConnectionException) {
+            return null;
+        }
+
+        $found = collect((array) ($response->json('message') ?? []))
+            ->first(fn ($o) => is_array($o) && (string) ($o['order_id'] ?? '') === $orderNumber);
+        $awb = is_array($found) ? ($found['tracking_number'] ?? null) : null;
+
+        return is_scalar($awb) && trim((string) $awb) !== '' ? (string) $awb : null;
+    }
+
+    private static function labelKey(string $waybill): string
+    {
+        return 'shipway:label:'.$waybill;
+    }
+
+    /** `success: 1` (or true), which their GET endpoints answer with. */
+    private function ok(Response $response): bool
+    {
+        $success = $response->json('success');
+
+        return $response->successful() && ($success === true || (int) $success === 1);
+    }
+
+    /** Their refusal in one line: the AWB step's message first, then the order's. */
+    private function reason(Response $response): string
+    {
+        foreach (['awb_response.message', 'message', 'error', 'error_response'] as $path) {
+            $said = $response->json($path);
+
+            if (is_array($said)) {
+                $said = implode('; ', array_map(fn ($v) => is_scalar($v) ? (string) $v : json_encode($v), $said));
+            }
+
+            if (is_string($said) && trim($said) !== '' && ! in_array(mb_strtolower(trim($said)), ['order has been added successfully.'], true)) {
+                return mb_substr(trim($said), 0, 250);
+            }
+        }
+
+        return 'Shipway would not book this parcel (HTTP '.$response->status().': '.mb_substr($response->body(), 0, 200).').';
+    }
+
+    /** What they said, short enough for one line on the panel. */
+    private function detail(Response $response): string
+    {
+        $said = $response->json('message') ?? $response->json('error');
+
+        if (is_array($said)) {
+            $said = json_encode($said);
+        }
+
+        if (! is_string($said) || trim($said) === '') {
+            $said = trim(strip_tags($response->body()));
+        }
+
+        return $said === '' ? '' : ': '.mb_substr($said, 0, 120);
+    }
+
+    /** Ten digits: Shipway's examples carry no country code. */
+    private function phone(string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', $phone) ?? '';
+
+        return strlen($digits) > 10 ? substr($digits, -10) : $digits;
+    }
+
+    private function request(): PendingRequest
+    {
+        return Http::baseUrl($this->baseUrl)
+            ->withBasicAuth(trim($this->email), trim($this->licenseKey))
+            ->acceptJson()
+            ->asJson()
+            ->connectTimeout($this->connectTimeout)
+            ->timeout($this->timeout);
+    }
+}

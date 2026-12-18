@@ -120,6 +120,19 @@ return [
     ],
 
     /*
+    | Shipway — an aggregator, set up in the admin panel like the others; these
+    | are only a fallback. The webhook secret goes in the callback URL as
+    | `?token=` (Shipway → Track → Tracking Webhooks), and unset refuses every
+    | push.
+    */
+    'shipway' => [
+        'email' => env('SHIPWAY_EMAIL'),
+        'license_key' => env('SHIPWAY_LICENSE_KEY'),
+        'warehouse_id' => env('SHIPWAY_WAREHOUSE_ID'),
+        'webhook_token' => env('SHIPWAY_WEBHOOK_TOKEN'),
+    ],
+
+    /*
     | Text messages, which here means the sign-in code and nothing else.
     |
     | Leave `SMS_DRIVER` at `log` and codes go to the log and come back as

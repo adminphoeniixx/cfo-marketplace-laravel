@@ -113,6 +113,36 @@ class Couriers
                 ],
             ],
         ],
+        'shipway' => [
+            'label' => 'Shipway',
+            'fields' => [
+                'email' => [
+                    'label' => 'Shipway login email',
+                    'secret' => false,
+                    'help' => 'The email on the Shipway account. It is the username for their API.',
+                ],
+                'license_key' => [
+                    'label' => 'License Key',
+                    'secret' => true,
+                    'help' => 'Shipway → Profile → Manage profile. Held encrypted.',
+                ],
+                'warehouse_id' => [
+                    'label' => 'Pickup warehouse ID',
+                    'secret' => false,
+                    'help' => 'The number of a pickup address in Shipway. Test lists yours if this one is wrong.',
+                ],
+                'return_warehouse_id' => [
+                    'label' => 'Return warehouse ID',
+                    'secret' => false,
+                    'help' => 'Optional. Failed deliveries come back here; defaults to the pickup warehouse.',
+                ],
+                'carrier_id' => [
+                    'label' => 'Courier ID',
+                    'secret' => false,
+                    'help' => 'Optional. Leave blank and Shipway picks its recommended courier for each parcel.',
+                ],
+            ],
+        ],
     ];
 
     /**
@@ -130,6 +160,7 @@ class Couriers
             'delhivery' => self::delhivery($credentials),
             'shiprocket' => self::shiprocket($credentials),
             'shadowfax' => self::shadowfax($credentials),
+            'shipway' => self::shipway($credentials),
             default => null,
         };
     }
@@ -224,6 +255,33 @@ class Couriers
             token: $token,
             pickup: $pickup,
             baseUrl: $staging ? ShadowfaxClient::STAGING_URL : ShadowfaxClient::PRODUCTION_URL,
+        );
+    }
+
+    /**
+     * Shipway books every parcel against one of its own warehouse ids, so a
+     * login without one cannot book anything.
+     *
+     * @param  array<string, mixed>  $credentials
+     */
+    private static function shipway(array $credentials): ?ShipwayClient
+    {
+        $get = fn (string $key) => self::value($credentials, $key) ?? self::config('shipway', $key);
+
+        $email = $get('email');
+        $key = $get('license_key');
+        $warehouse = $get('warehouse_id');
+
+        if ($email === null || $key === null || $warehouse === null) {
+            return null;
+        }
+
+        return new ShipwayClient(
+            email: $email,
+            licenseKey: $key,
+            warehouseId: trim($warehouse),
+            returnWarehouseId: ($return = $get('return_warehouse_id')) === null ? null : trim($return),
+            carrierId: ($carrier = $get('carrier_id')) === null ? null : trim($carrier),
         );
     }
 
