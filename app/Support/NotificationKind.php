@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
  */
 class NotificationKind
 {
+    /** @return literal-string */
     public static function sql(?string $driver = null): string
     {
         return ($driver ?? DB::connection()->getDriverName()) === 'pgsql'
