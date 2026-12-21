@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\PushSubscription;
+use App\Support\NotificationKind;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,7 +33,7 @@ class NotificationController extends Controller
             ->when($request->string('filter')->toString() === 'unread',
                 fn ($query) => $query->whereNull('read_at'))
             ->when($request->string('kind')->toString(), fn ($query, $kind) => $query
-                ->where('data->kind', $kind))
+                ->whereRaw(NotificationKind::sql().' = ?', [(string) $kind]))
             ->paginate(25)
             ->withQueryString()
             ->through(fn (DatabaseNotification $notification) => [
@@ -68,9 +69,11 @@ class NotificationController extends Controller
             | appears here without anybody remembering to register it.
             */
             'kinds' => $user->notifications()
-                ->selectRaw("data->>'kind' as kind, count(*) as total")
+                ->selectRaw(NotificationKind::sql().' as kind, count(*) as total')
                 ->groupBy('kind')
-                ->orderByDesc('total')
+                // notifications() sorts by created_at, which Postgres will not
+                // do across a group.
+                ->reorder('total', 'desc')
                 ->pluck('total', 'kind')
                 ->filter(fn ($total, $kind) => filled($kind))
                 ->map(fn ($total, $kind) => [

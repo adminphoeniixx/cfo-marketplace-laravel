@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DeviceToken;
 use App\Models\PushSubscription;
 use App\Services\Firebase\FcmClient;
+use App\Support\NotificationKind;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\DatabaseNotification;
@@ -27,7 +28,7 @@ class NotificationController extends Controller
             ->when($request->string('filter')->toString() === 'unread',
                 fn ($query) => $query->whereNull('read_at'))
             ->when($request->string('kind')->toString(), fn ($query, $kind) => $query
-                ->where('data->kind', $kind))
+                ->whereRaw(NotificationKind::sql().' = ?', [(string) $kind]))
             ->paginate(min(max($request->integer('per_page', 25), 1), 100))
             ->withQueryString()
             ->through(fn (DatabaseNotification $n) => $this->shape($n));
