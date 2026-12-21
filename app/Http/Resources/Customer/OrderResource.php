@@ -2,7 +2,6 @@
 
 namespace App\Http\Resources\Customer;
 
-use App\Models\DeliveryPartner;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\PaymentMethod;
@@ -53,7 +52,7 @@ class OrderResource extends JsonResource
             'shipping_method' => $this->shipping_method,
             'carrier' => $this->carrier,
             'tracking_number' => $this->tracking_number,
-            'tracking_url' => DeliveryPartner::trackingUrlFrom($this->carrier, $this->tracking_number),
+            'tracking_url' => $this->resource->trackingUrl(),
             'coupon_code' => $this->coupon_code,
             'customer_note' => $this->customer_note,
             'shipping_address' => $this->shipping_address,

@@ -62,11 +62,12 @@ class DeliveryPartner extends Model
             return null;
         }
 
-        return self::byName()->get($carrier)?->trackingUrlFor($trackingNumber);
+        return self::byName()->get(mb_strtolower($carrier))?->trackingUrlFor($trackingNumber);
     }
 
     /**
-     * Every partner keyed by the name orders record.
+     * Every partner keyed by the name orders record, lower-cased, and by its
+     * code: older orders and some imports hold "delhivery", not "Delhivery".
      *
      * Memoised per request, not per process: an order list resolves one of
      * these per row, but the workers are long-lived under Octane and a partner
@@ -76,7 +77,14 @@ class DeliveryPartner extends Model
      */
     private static function byName(): Collection
     {
-        return once(fn () => self::query()->get(['id', 'name', 'tracking_url'])->keyBy('name'));
+        return once(function () {
+            // A plain collection: an Eloquent one merges by model id and
+            // throws these keys away.
+            $partners = self::query()->get(['id', 'name', 'code', 'tracking_url'])->toBase();
+
+            return $partners->keyBy(fn (self $partner) => mb_strtolower($partner->code))
+                ->merge($partners->keyBy(fn (self $partner) => mb_strtolower($partner->name)));
+        });
     }
 
     /**

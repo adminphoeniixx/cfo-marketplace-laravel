@@ -7,6 +7,7 @@ use App\Models\DeliveryPartner;
 use App\Models\ShippingRate;
 use App\Models\ShippingZone;
 use App\Services\Couriers\Couriers;
+use App\Services\Couriers\LinksItsParcels;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -49,7 +50,8 @@ class ShippingController extends Controller
                     // The template itself is of no use to the app — the order
                     // carries the finished link — but knowing whether one
                     // exists tells it whether to ask for a tracking number.
-                    'has_tracking' => ! empty($partner->tracking_url),
+                    'has_tracking' => ! empty($partner->tracking_url)
+                        || Couriers::for($partner) instanceof LinksItsParcels,
                     // Connected in the admin panel with working credentials:
                     // fulfilling with this carrier and no tracking number
                     // books the parcel and returns the waybill. The app should

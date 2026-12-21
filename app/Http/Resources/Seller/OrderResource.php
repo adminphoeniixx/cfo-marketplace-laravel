@@ -2,7 +2,6 @@
 
 namespace App\Http\Resources\Seller;
 
-use App\Models\DeliveryPartner;
 use App\Models\Order;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -57,7 +56,7 @@ class OrderResource extends JsonResource
             'tracking_number' => $this->tracking_number,
             // Built from the courier's own URL template, so the app can offer
             // a "track this" link without knowing anything about couriers.
-            'tracking_url' => DeliveryPartner::trackingUrlFrom($this->carrier, $this->tracking_number),
+            'tracking_url' => $this->resource->trackingUrl(),
             /*
             | The courier's own account of the parcel, which is not the
             | order's status and does not move with it. A seller needs this

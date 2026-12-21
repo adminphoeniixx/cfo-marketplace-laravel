@@ -94,10 +94,10 @@ class OrderController extends Controller
                     'code' => $partner->code,
                     'name' => $partner->name,
                     'support_phone' => $partner->support_phone,
-                    'tracking_url' => $partner->trackingUrlFor($model->tracking_number),
+                    'tracking_url' => $model->trackingUrl(),
                 ] : null,
                 'tracking_number' => $model->tracking_number,
-                'tracking_url' => DeliveryPartner::trackingUrlFrom($model->carrier, $model->tracking_number),
+                'tracking_url' => $model->trackingUrl(),
                 // Lifted out of `carrier` as well, because the "call courier"
                 // button is one tap and should not have to walk an object that
                 // is null for a parcel nobody has handed over yet.

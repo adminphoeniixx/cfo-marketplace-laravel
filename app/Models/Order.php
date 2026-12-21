@@ -66,6 +66,30 @@ class Order extends Model
         ];
     }
 
+    /**
+     * A parcel's own link belongs to its waybill. When either half is changed
+     * by hand the link would open somebody else's parcel, so it goes.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (Order $order): void {
+            if ($order->isDirty(['tracking_number', 'carrier']) && ! $order->isDirty('shipment_tracking_url')) {
+                $order->shipment_tracking_url = null;
+            }
+        });
+    }
+
+    /** The parcel's own tracking page, else the one its courier's link builds. */
+    public function trackingUrl(): ?string
+    {
+        if (blank($this->tracking_number)) {
+            return null;
+        }
+
+        return $this->shipment_tracking_url
+            ?? DeliveryPartner::trackingUrlFrom($this->carrier, $this->tracking_number);
+    }
+
     public static function nextNumber(): string
     {
         $last = static::orderByDesc('id')->value('id') ?? 0;

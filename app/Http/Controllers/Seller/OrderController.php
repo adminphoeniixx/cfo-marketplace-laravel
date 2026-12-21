@@ -123,8 +123,7 @@ class OrderController extends Controller
             'autoCouriers' => AutoCouriers::names(),
             'deliveryPartners' => DeliveryPartner::active()
                 ->orderBy('position')->orderBy('name')->pluck('name'),
-            'trackingUrl' => DeliveryPartner::where('name', $model->carrier)->first()
-                ?->trackingUrlFor($model->tracking_number),
+            'trackingUrl' => $model->trackingUrl(),
         ]);
     }
 

@@ -193,8 +193,7 @@ class OrderController extends Controller
             'autoCouriers' => AutoCouriers::names(),
             'deliveryPartners' => DeliveryPartner::active()
                 ->orderBy('position')->orderBy('name')->pluck('name'),
-            'trackingUrl' => DeliveryPartner::where('name', $order->carrier)->first()
-                ?->trackingUrlFor($order->tracking_number),
+            'trackingUrl' => $order->trackingUrl(),
             'vendorBreakdown' => $order->items
                 ->groupBy(fn (OrderItem $item) => $item->vendor->name ?? 'Store')
                 ->map(fn ($items) => [

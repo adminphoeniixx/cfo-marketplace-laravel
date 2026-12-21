@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Services\Couriers\CourierClient;
 use App\Services\Couriers\Couriers;
 use App\Services\Couriers\CourierUnreachable;
+use App\Services\Couriers\LinksItsParcels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -79,7 +80,12 @@ class BookShipment
             throw $e;
         }
 
+        // The waybill first: once booked it must not be lost to a slow lookup.
         $order->forceFill(['tracking_number' => $waybill])->save();
+
+        if ($courier instanceof LinksItsParcels && ($link = $courier->trackingUrl($waybill)) !== null) {
+            $order->forceFill(['shipment_tracking_url' => $link])->save();
+        }
 
         $order->recordEvent(
             'shipment',

@@ -2,6 +2,7 @@
 
 namespace App\Services\Couriers;
 
+use App\Models\DeliveryPartner;
 use App\Models\Order;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -26,7 +27,7 @@ use RuntimeException;
  * - **There is no cancel API.** A booking is called off in the Shipway panel,
  *   so `cancel()` answers false and the caller leaves the waybill alone.
  */
-class ShipwayClient implements CourierClient, ExplainsPing
+class ShipwayClient implements CourierClient, ExplainsPing, LinksItsParcels
 {
     public const BASE_URL = 'https://app.shipway.com/api';
 
@@ -55,6 +56,17 @@ class ShipwayClient implements CourierClient, ExplainsPing
         'PCAN' => 'cancelled',
         'LOST' => 'lost',
     ];
+
+    /**
+     * Tracking pages of couriers Shipway uses that are not delivery partners
+     * here. The rest come from the partners' own links.
+     */
+    private const TRACKING_PAGES = [
+        'Amazon' => 'https://track.amazon.in/tracking/{tracking}',
+    ];
+
+    /** The courier Shipway said it gave the last booking to. */
+    private ?string $bookedWith = null;
 
     /** Why the last ping failed, for the panel. Null after a good one. */
     private ?string $pingFailure = null;
@@ -268,6 +280,9 @@ class ShipwayClient implements CourierClient, ExplainsPing
         if ($response->successful() && $response->json('success') === true
             && $response->json('awb_response.success') === true
             && is_scalar($waybill) && (string) $waybill !== '') {
+            $with = $response->json('awb_response.carrier_id');
+            $this->bookedWith = is_scalar($with) && (string) $with !== '' ? (string) $with : null;
+
             $label = $response->json('awb_response.shipping_url');
 
             if (is_string($label) && $label !== '') {
@@ -421,6 +436,70 @@ class ShipwayClient implements CourierClient, ExplainsPing
         Log::info('Shipway has no cancel API; cancel this booking in the Shipway panel.', ['waybill' => $waybill]);
 
         return false;
+    }
+
+    /**
+     * Shipway names its couriers "Delhivery Surface (0.250 kg)", so the link is
+     * that of the partner whose name it starts with.
+     */
+    public function trackingUrl(string $waybill): ?string
+    {
+        $name = $this->courierName($this->bookedWith ?? $this->carrierId);
+
+        if ($name === null) {
+            return null;
+        }
+
+        $pages = DeliveryPartner::query()
+            ->whereNotNull('tracking_url')
+            ->where(fn ($query) => $query->whereNull('driver')->orWhereNotIn('driver', ['shipway', 'shiprocket']))
+            ->pluck('tracking_url', 'name')
+            ->all() + self::TRACKING_PAGES;
+
+        // Compared without spaces: "Blue Dart" here is "Bluedart" there.
+        $plain = fn (string $text): string => (string) preg_replace('/[^a-z0-9]/', '', mb_strtolower($text));
+
+        foreach ($pages as $courier => $page) {
+            if ($plain((string) $courier) !== '' && str_starts_with($plain($name), $plain((string) $courier))) {
+                return str_replace('{tracking}', rawurlencode($waybill), (string) $page);
+            }
+        }
+
+        Log::warning('No tracking page is known for a Shipway courier.', ['courier' => $name]);
+
+        return null;
+    }
+
+    /** What Shipway calls one of the account's couriers. Kept for a week. */
+    private function courierName(?string $id): ?string
+    {
+        if ($id === null) {
+            return null;
+        }
+
+        $key = 'shipway:courier-name:'.sha1($this->email.'|'.$id);
+        $known = Cache::get($key);
+
+        if (is_string($known)) {
+            return $known;
+        }
+
+        try {
+            $response = $this->request()->get('/getcarrier');
+        } catch (ConnectionException) {
+            return null;
+        }
+
+        $name = collect((array) $response->json('message'))
+            ->first(fn ($c) => is_array($c) && (string) ($c['id'] ?? '') === $id)['name'] ?? null;
+
+        if (! is_string($name) || $name === '') {
+            return null;
+        }
+
+        Cache::put($key, $name, now()->addWeek());
+
+        return $name;
     }
 
     /** The waybill Shipway already holds for an order number, if any. */

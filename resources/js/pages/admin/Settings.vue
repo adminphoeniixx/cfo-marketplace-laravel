@@ -468,7 +468,9 @@ const destroyPartner = (partner: DeliveryPartner) =>
                                         {{
                                             partner.tracking_url
                                                 ? 'Tracking link set'
-                                                : 'No tracking link'
+                                                : partner.driver === 'shipway'
+                                                  ? 'Tracking link set per parcel'
+                                                  : 'No tracking link'
                                         }}
                                         · {{ number(partner.orders_count) }}
                                         shipment(s)

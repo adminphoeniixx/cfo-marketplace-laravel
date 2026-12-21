@@ -139,7 +139,7 @@ class Couriers
                 'carrier_id' => [
                     'label' => 'Courier ID',
                     'secret' => false,
-                    'help' => 'Required by Shipway to make a label, e.g. 79862 for Delhivery Surface. Test lists the couriers on your account.',
+                    'help' => 'Required by Shipway to make a label, e.g. 79862 for Delhivery Surface. Test lists the couriers on your account. Tracking links follow this courier on their own; leave the Tracking URL above blank.',
                 ],
             ],
         ],
