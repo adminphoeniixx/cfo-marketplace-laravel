@@ -28,3 +28,15 @@ frankenphp
 .data
 .git
 .github
+
+# Never in an image: the Docker Hub repository is public. Firebase reaches
+# production through the FIREBASE_CREDENTIALS environment variable.
+/storage/app/private/firebase
+.env.*
+!.env.example
+/.claude
+/database/*.sqlite
+/storage/inertia-devtools
+/storage/framework/cache/data
+/storage/framework/sessions
+/storage/framework/views
