@@ -38,7 +38,21 @@
 
         @fonts
 
-        @vite(['resources/css/app.css', 'resources/js/app.ts', "resources/js/pages/{$page['component']}.vue"])
+        {{-- Naming the page only loads it sooner; app.ts imports it either way. A
+             page another page imports has no entry of its own in the build, and
+             asking @vite for it is an error rather than a slower load. --}}
+        @php
+            $entries = ['resources/css/app.css', 'resources/js/app.ts'];
+            $entry = "resources/js/pages/{$page['component']}.vue";
+
+            try {
+                \Illuminate\Support\Facades\Vite::asset($entry);
+                $entries[] = $entry;
+            } catch (\Illuminate\Foundation\ViteException) {
+                // Not in the manifest: left to app.ts.
+            }
+        @endphp
+        @vite($entries)
         <x-inertia::head>
             <title>{{ config('app.name', 'Laravel') }}</title>
         </x-inertia::head>
