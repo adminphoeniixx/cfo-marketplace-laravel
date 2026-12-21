@@ -3,6 +3,7 @@
 use App\Actions\Shipping\BookShipment;
 use App\Models\DeliveryPartner;
 use App\Models\Order;
+use App\Models\User;
 use App\Models\Vendor;
 use App\Services\Couriers\Couriers;
 use Illuminate\Support\Facades\Http;
@@ -10,7 +11,7 @@ use Illuminate\Support\Facades\Http;
 /*
 | Shipway, an aggregator: Basic auth with the login email and License Key,
 | booking and waybill in one call, a pickup that is a manifest of order ids,
-| and no cancel API at all.
+| and a cancel in two steps, the parcel and then its order.
 */
 
 beforeEach(function () {
@@ -252,12 +253,44 @@ test('pickup manifests the orders behind the waybills', function () {
     Http::assertSent(fn ($request) => $request['order_ids'] === [$order->number]);
 });
 
-test('cancel is refused without asking, because Shipway has no cancel API', function () {
-    Http::fake();
+test('cancel calls off the parcel, then the order behind it', function () {
+    Http::fake([
+        'app.shipway.com/api/Cancel/' => Http::response(['error' => false, 'success' => true, 'shipment_success_tracking_numbers' => 'SW1', 'shipment_failed_tracking_numbers' => '', 'invalid_tracking_numbers' => '']),
+        'app.shipway.com/api/Cancelorders/' => Http::response([['order_id' => 'x', 'error' => false, 'success' => true]]),
+    ]);
+    $order = Order::factory()->create(['carrier' => 'Shipway', 'tracking_number' => 'SW1']);
+
+    expect(Couriers::forCarrier('Shipway')?->cancel('SW1'))->toBeTrue();
+    Http::assertSent(fn ($r) => str_ends_with($r->url(), '/Cancel/') && $r['awb_number'] === ['SW1']);
+    Http::assertSent(fn ($r) => str_ends_with($r->url(), '/Cancelorders/') && $r['order_ids'] === [$order->number]);
+});
+
+test('a parcel Shipway will not cancel is not called cancelled', function (array $answer) {
+    Http::fake(['app.shipway.com/api/Cancel/' => Http::response($answer)]);
 
     expect(Couriers::forCarrier('Shipway')?->cancel('SW1'))->toBeFalse();
+    Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/Cancelorders/'));
+})->with([
+    'refused outright' => [['error' => true, 'success' => false, 'message' => 'In transit']],
+    'named among the failures' => [['error' => false, 'success' => true, 'shipment_failed_tracking_numbers' => 'SW0, SW1']],
+    'not known to them' => [['error' => false, 'success' => true, 'invalid_tracking_numbers' => 'SW1']],
+]);
 
-    Http::assertNothingSent();
+test('saving Cancelled again retries a courier that refused, and only then', function () {
+    Http::fake([
+        'app.shipway.com/api/Cancel/' => Http::sequence()->push(['success' => false])->push(['success' => true, 'shipment_success_tracking_numbers' => 'SW1']),
+        'app.shipway.com/api/Cancelorders/' => Http::response([['success' => true]]),
+    ]);
+    $order = Order::factory()->create(['status' => 'shipped', 'carrier' => 'Shipway', 'tracking_number' => 'SW1', 'shipment_status' => 'booked']);
+    $this->actingAs(User::factory()->create(['role' => 'admin']));
+    $save = fn () => $this->patch("/admin/orders/{$order->id}/status", ['status' => 'cancelled'])->assertSessionHasNoErrors();
+
+    $save();
+    expect($order->fresh()->shipment_status)->toBe('booked');
+    $save();
+    expect($order->fresh()->shipment_status)->toBe('cancelled');
+    $save();
+    Http::assertSentCount(3);
 });
 
 test('a Shipway push with the URL secret moves the parcel', function () {

@@ -236,7 +236,9 @@ class OrderController extends Controller
         | shopper has already been told about — and it writes its own line on
         | the timeline either way.
         */
-        if ($data['status'] === 'cancelled' && $from !== 'cancelled') {
+        // Saving Cancelled again asks a courier that refused the first time;
+        // a booking already called off is left alone.
+        if ($data['status'] === 'cancelled') {
             app(CancelShipment::class)->handle($order->fresh());
         }
 

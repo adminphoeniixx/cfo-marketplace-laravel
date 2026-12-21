@@ -24,8 +24,8 @@ use RuntimeException;
  *   creates the order, assigns an AWB and hands back the label's link in the
  *   same answer. The link is never offered again, so it is kept for `label()`.
  * - **Pickup is a manifest**, made from *order ids*, not waybills.
- * - **There is no cancel API.** A booking is called off in the Shipway panel,
- *   so `cancel()` answers false and the caller leaves the waybill alone.
+ * - **Cancelling takes two calls**, one for the parcel and one for the order
+ *   it leaves behind.
  */
 class ShipwayClient implements CourierClient, ExplainsPing, LinksItsParcels
 {
@@ -428,14 +428,76 @@ class ShipwayClient implements CourierClient, ExplainsPing, LinksItsParcels
     }
 
     /**
-     * Shipway has no cancel API: a booking is called off in its own panel.
-     * False, so the caller leaves the waybill alone and says so.
+     * Call a booking off: first the parcel, then the order behind it.
+     *
+     * Cancelling the parcel only unassigns its courier, and Shipway keeps the
+     * order as a new one that somebody could ship again. The second call closes
+     * it, and failing there does not bring the parcel back, so it is logged.
+     *
+     * Their docs name the couriers they tell directly, and Delhivery is not on
+     * that list: for the rest the parcel is cancelled on Shipway's side only.
      */
     public function cancel(string $waybill): bool
     {
-        Log::info('Shipway has no cancel API; cancel this booking in the Shipway panel.', ['waybill' => $waybill]);
+        try {
+            $response = $this->request()->post('/Cancel/', ['awb_number' => [$waybill]]);
+        } catch (ConnectionException $e) {
+            Log::warning('Shipway unreachable while cancelling.', ['waybill' => $waybill, 'error' => $e->getMessage()]);
 
-        return false;
+            return false;
+        }
+
+        // One answer covers a list of parcels, so "success" is not enough: ours
+        // may be the one it names as refused.
+        $refused = [
+            ...$this->numbers($response->json('shipment_failed_tracking_numbers')),
+            ...$this->numbers($response->json('invalid_tracking_numbers')),
+        ];
+
+        if (! $this->ok($response) || in_array($waybill, $refused, true)) {
+            Log::warning('Shipway would not cancel a parcel.', ['waybill' => $waybill, 'why' => $this->detail($response)]);
+
+            return false;
+        }
+
+        $this->closeOrder($waybill);
+
+        return true;
+    }
+
+    /** Cancel the Shipway order a cancelled parcel leaves behind. */
+    private function closeOrder(string $waybill): void
+    {
+        $number = Order::query()->where('tracking_number', $waybill)->value('number');
+
+        if (! is_string($number) || $number === '') {
+            return;
+        }
+
+        try {
+            $response = $this->request()->post('/Cancelorders/', ['order_ids' => [$number]]);
+            $closed = $response->successful() && $response->json('0.success') === true;
+            $why = $closed ? null : mb_substr($response->body(), 0, 200);
+        } catch (ConnectionException $e) {
+            $closed = false;
+            $why = $e->getMessage();
+        }
+
+        if (! $closed) {
+            Log::warning('A Shipway parcel is cancelled but its order is still open there.', ['order' => $number, 'why' => $why]);
+        }
+    }
+
+    /**
+     * Their lists of waybills come as one comma-separated string.
+     *
+     * @return list<string>
+     */
+    private function numbers(mixed $list): array
+    {
+        $parts = is_array($list) ? $list : explode(',', is_scalar($list) ? (string) $list : '');
+
+        return array_values(array_filter(array_map(fn ($n) => is_scalar($n) ? trim((string) $n) : '', $parts)));
     }
 
     /**
