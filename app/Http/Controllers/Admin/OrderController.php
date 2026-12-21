@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Actions\CreateManualOrder;
+use App\Actions\Shipping\AutoCouriers;
 use App\Actions\Shipping\BookShipment;
 use App\Actions\Shipping\CancelShipment;
 use App\Actions\Shipping\FetchLabel;
@@ -189,6 +190,7 @@ class OrderController extends Controller
             'fulfillmentStatuses' => Order::FULFILLMENT_STATUSES,
             'paymentMethods' => PaymentMethod::active()
                 ->orderBy('position')->orderBy('name')->pluck('name'),
+            'autoCouriers' => AutoCouriers::names(),
             'deliveryPartners' => DeliveryPartner::active()
                 ->orderBy('position')->orderBy('name')->pluck('name'),
             'trackingUrl' => DeliveryPartner::where('name', $order->carrier)->first()
@@ -301,6 +303,8 @@ class OrderController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:0'],
             'tracking_number' => ['nullable', 'string', 'max:120'],
             'carrier' => ['nullable', 'string', 'max:80'],
+            // False when the parcel is being sent without our couriers.
+            'book_courier' => ['boolean'],
             'notify_customer' => ['boolean'],
         ]);
 
@@ -346,7 +350,7 @@ class OrderController extends Controller
 
         // Outside the transaction, as in the seller panel: a courier refusing
         // must not undo the fulfilment, and a lock is not held across the call.
-        $booking = app(BookShipment::class)->afterFulfilment($order->fresh(['items']));
+        $booking = app(BookShipment::class)->afterFulfilment($order->fresh(['items']), $request->boolean('book_courier', true));
 
         return back()->with($booking['level'], $booking['message']);
     }

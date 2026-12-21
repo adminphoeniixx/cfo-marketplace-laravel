@@ -5,6 +5,7 @@ import PageHeader from '@/components/admin/PageHeader.vue';
 import PBadge from '@/components/admin/PBadge.vue';
 import PButton from '@/components/admin/PButton.vue';
 import PCard from '@/components/admin/PCard.vue';
+import PCheckbox from '@/components/admin/PCheckbox.vue';
 import PSelect from '@/components/admin/PSelect.vue';
 import PTextarea from '@/components/admin/PTextarea.vue';
 import PTextField from '@/components/admin/PTextField.vue';
@@ -61,6 +62,7 @@ const props = defineProps<{
     mine: { items: number; total: number; commission: number; earning: number };
     sharedBasket: boolean;
     deliveryPartners: string[];
+    autoCouriers: string[];
     trackingUrl: string | null;
 }>();
 
@@ -83,10 +85,28 @@ const fulfilForm = useForm({
     carrier: props.order.carrier ?? '',
 });
 
+/**
+ * With a default courier set there is nothing to choose: packing the order
+ * books it. The fields come back for a parcel the seller sends on their own.
+ */
+const automatic = computed(
+    () =>
+        props.autoCouriers.length > 0 &&
+        !props.order.carrier &&
+        !props.order.tracking_number,
+);
+const sendingMyself = ref(false);
+
 const submitFulfil = () =>
-    fulfilForm.post(`/seller/orders/${props.order.id}/fulfill`, {
-        preserveScroll: true,
-    });
+    fulfilForm
+        .transform((data) =>
+            automatic.value && !sendingMyself.value
+                ? { ...data, carrier: '', tracking_number: '' }
+                : { ...data, book_courier: !sendingMyself.value },
+        )
+        .post(`/seller/orders/${props.order.id}/fulfill`, {
+            preserveScroll: true,
+        });
 
 const noteForm = useForm({ note: '' });
 
@@ -110,8 +130,8 @@ const addressLines = computed(() => {
 
     return [
         [a.first_name, a.last_name].filter(Boolean).join(' '),
-        a.line1,
-        a.line2,
+        a.address_line1,
+        a.address_line2,
         [a.city, a.state, a.postcode].filter(Boolean).join(', '),
         a.country,
         a.phone,
@@ -205,7 +225,21 @@ const showTimeline = ref(true);
                         </li>
                     </ul>
 
-                    <div class="grid gap-3 sm:grid-cols-2">
+                    <div v-if="automatic" class="space-y-2">
+                        <p class="text-xs text-[#8a8a8a]">
+                            Marking everything as packed books a real courier
+                            pickup. The tracking number is filled in for you.
+                        </p>
+                        <PCheckbox
+                            v-model="sendingMyself"
+                            label="I am sending this parcel myself"
+                        />
+                    </div>
+
+                    <div
+                        v-if="!automatic || sendingMyself"
+                        class="grid gap-3 sm:grid-cols-2"
+                    >
                         <PTextField
                             v-model="fulfilForm.tracking_number"
                             label="Tracking number"

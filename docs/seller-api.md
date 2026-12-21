@@ -352,7 +352,7 @@ malformed, unlike a `422`.
 | POST | `/orders` | Raise an order by hand. Payload below. |
 | GET | `/orders/sellable` | Products this store can be billed for, priced, with variants and stock. |
 | GET | `/orders/customers` | `?search=`. People who have already bought from this store. |
-| POST | `/orders/{id}/fulfill` | `items[].id`, `items[].quantity`, optional `tracking_number`, `carrier`. |
+| POST | `/orders/{id}/fulfill` | `items[].id`, `items[].quantity`, optional `tracking_number`, `carrier`, `book_courier`. Answers with the order plus `booking`. |
 | POST | `/orders/{id}/notes` | `note`. Lands on the order timeline the admin panel shows. |
 | GET | `/orders/{id}/label` | The shipping label as a URL. `?refresh=1` asks the courier again. |
 | GET | `/orders/{id}/invoice` | Your own tax invoice for the order, as a URL. `409` if none yet. |
@@ -368,6 +368,30 @@ Every order carries `carrier`, `tracking_number` and a ready-made
 Fulfilment only moves your own lines. The order-level status is recomputed from
 **every** line, so a two-vendor order stays `partially_fulfilled` until the
 other seller ships too.
+
+### Packed is enough: the courier picks itself
+
+The marketplace can set a **default** and a **backup** courier. When it has,
+fulfil with only `items` (no `carrier`, no `tracking_number`) and, once every
+item in the order is packed, the parcel is booked with the default. If that
+courier does not deliver to the pincode or refuses, the backup is tried.
+
+The response carries what happened next to `data`:
+
+```json
+{ "data": { "…": "the order" },
+  "booking": { "level": "success", "message": "Fulfilment updated and booked with Shipway. Tracking number: 3107…" } }
+```
+
+`level` is `success`, `warning` or `error`; show `message` as it is. An `error`
+is still a `200`: the packing is saved, only the courier was not booked.
+
+- **This books a real parcel.** If the seller is sending it themselves, send
+  `book_courier: false`; nothing is booked, whatever `carrier` says.
+- On a shared basket the booking waits until the other seller has packed too.
+- An order that is still `pending` is never booked automatically.
+- If a courier does not answer, no other one is tried, because it may have
+  booked the parcel. `carrier` stays set; fulfil again in a few minutes.
 
 ### A connected courier books its own waybill
 

@@ -4,6 +4,7 @@ One file per day's change. Each file says what changed, who has to act, and what
 
 | Date | What | Who acts |
 |---|---|---|
+| [21 Dec 2026](2026-12-21.md) | Packed orders book the default courier, then the backup; `booking` and `book_courier` on fulfil; admin fulfilment books too; morning pickup fixed | Seller app (breaking), admin |
 | [18 Dec 2026](2026-12-18.md) | Call and WhatsApp number beside each category: `contact` on every category; `/home` categories carry `children`. Shipway connectable as a courier | Customer app, admin |
 | [15 Dec 2026](2026-12-15.md) | Shadowfax connected through its API; `books_automatically` on `GET /delivery-partners` so the seller app knows when to leave the tracking number empty | Seller app (small), admin |
 | [8 Dec 2026](2026-12-08.md) | `create-intent`/`verify` take `order_id`; Razorpay verify asks Razorpay before refusing a payment; each payment method says its `flow` (`cod` / `gateway` / `none`); `GET /payments/config` lists methods; cancel no longer opens duplicate requests, `has_pending_cancellation` on orders | Customer app |

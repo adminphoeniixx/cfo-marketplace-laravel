@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, useForm } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import PageHeader from '@/components/admin/PageHeader.vue';
 import PBadge from '@/components/admin/PBadge.vue';
 import PButton from '@/components/admin/PButton.vue';
@@ -115,6 +115,7 @@ const props = defineProps<{
     fulfillmentStatuses: string[];
     paymentMethods: string[];
     deliveryPartners: string[];
+    autoCouriers: string[];
     trackingUrl: string | null;
     vendorBreakdown: Record<
         string,
@@ -148,6 +149,30 @@ const fulfilForm = useForm({
     carrier: props.order.carrier ?? '',
     notify_customer: true,
 });
+
+/** Not a courier: the parcel goes out without one of ours being booked. */
+const NO_BOOKING = '__none__';
+const courierChoice = ref(props.order.carrier ?? '');
+watch(
+    () => props.order.carrier,
+    (carrier) => (courierChoice.value = carrier ?? ''),
+);
+const courierOptions = computed(() => [
+    ...(props.order.carrier
+        ? []
+        : [
+              {
+                  value: '',
+                  label: props.autoCouriers.length
+                      ? `Automatic (${props.autoCouriers.join(', then ')})`
+                      : 'Not specified',
+              },
+          ]),
+    ...props.deliveryPartners.map((name) => ({ value: name, label: name })),
+    ...(props.autoCouriers.length && !props.order.carrier
+        ? [{ value: NO_BOOKING, label: 'Do not book a courier' }]
+        : []),
+]);
 
 const formatAddress = (address: Address) => {
     if (!address) {
@@ -233,10 +258,17 @@ const submitPayment = () =>
         onSuccess: () => (showPayment.value = false),
     });
 const submitFulfil = () =>
-    fulfilForm.post(`/admin/orders/${props.order.id}/fulfill`, {
-        preserveScroll: true,
-        onSuccess: () => (showFulfil.value = false),
-    });
+    fulfilForm
+        .transform((data) => ({
+            ...data,
+            carrier:
+                courierChoice.value === NO_BOOKING ? '' : courierChoice.value,
+            book_courier: courierChoice.value !== NO_BOOKING,
+        }))
+        .post(`/admin/orders/${props.order.id}/fulfill`, {
+            preserveScroll: true,
+            onSuccess: () => (showFulfil.value = false),
+        });
 const submitNote = () =>
     noteForm.post(`/admin/orders/${props.order.id}/notes`, {
         preserveScroll: true,
@@ -1080,15 +1112,9 @@ const submitNote = () =>
 
             <div class="grid gap-3 sm:grid-cols-2">
                 <PSelect
-                    v-model="fulfilForm.carrier"
+                    v-model="courierChoice"
                     label="Delivery partner"
-                    placeholder="Not specified"
-                    :options="
-                        deliveryPartners.map((name) => ({
-                            value: name,
-                            label: name,
-                        }))
-                    "
+                    :options="courierOptions"
                     :error="fulfilForm.errors.carrier"
                 />
                 <PTextField

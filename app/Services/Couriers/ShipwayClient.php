@@ -260,7 +260,7 @@ class ShipwayClient implements CourierClient, ExplainsPing
         try {
             $response = $this->request()->post('/v2orders', $payload);
         } catch (ConnectionException $e) {
-            throw new RuntimeException('Shipway could not be reached: '.$e->getMessage());
+            throw new CourierUnreachable('Shipway could not be reached: '.$e->getMessage());
         }
 
         $waybill = $response->json('awb_response.AWB');
@@ -296,7 +296,8 @@ class ShipwayClient implements CourierClient, ExplainsPing
             'why' => $why,
         ]);
 
-        throw new RuntimeException($why);
+        // A server error is not a no: the booking may have gone through.
+        throw $response->serverError() ? new CourierUnreachable($why) : new RuntimeException($why);
     }
 
     /**

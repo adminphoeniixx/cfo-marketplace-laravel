@@ -34,6 +34,7 @@ const props = defineProps<{
     settings: Record<string, string>;
     deliveryPartners: DeliveryPartner[];
     unlistedPartners: string[];
+    autoCouriers: { default: string; backup: string };
     courierDrivers: Record<
         string,
         {
@@ -170,6 +171,20 @@ const pickupPartner = (partner: DeliveryPartner) =>
         {},
         { preserveScroll: true },
     );
+
+const autoForm = useForm({ ...props.autoCouriers });
+
+const bookableOptions = computed(() => [
+    { value: '', label: 'None' },
+    ...props.deliveryPartners
+        .filter((partner) => partner.is_active && partner.connected_at)
+        .map((partner) => ({ value: String(partner.id), label: partner.name })),
+]);
+
+const saveAutoCouriers = () =>
+    autoForm.put('/admin/settings/automatic-couriers', {
+        preserveScroll: true,
+    });
 
 const openPartner = (partner: DeliveryPartner | null) => {
     editingPartner.value = partner;
@@ -352,6 +367,37 @@ const destroyPartner = (partner: DeliveryPartner) =>
                             Add partner
                         </PButton>
                     </template>
+
+                    <form
+                        class="mb-4 space-y-3 rounded-lg bg-[#f7f7f7] p-3 dark:bg-[#262626]"
+                        @submit.prevent="saveAutoCouriers"
+                    >
+                        <p class="text-xs text-[#616161] dark:text-[#b5b5b5]">
+                            When an order is marked packed without a courier,
+                            the default books the parcel. If it does not deliver
+                            to that pincode or refuses, the backup is tried.
+                        </p>
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <PSelect
+                                v-model="autoForm.default"
+                                label="Default courier"
+                                :options="bookableOptions"
+                                :error="autoForm.errors.default"
+                            />
+                            <PSelect
+                                v-model="autoForm.backup"
+                                label="Backup courier"
+                                :options="bookableOptions"
+                                :error="autoForm.errors.backup"
+                            />
+                        </div>
+                        <PButton
+                            type="submit"
+                            size="slim"
+                            :loading="autoForm.processing"
+                            >Save couriers</PButton
+                        >
+                    </form>
 
                     <p
                         v-if="unlistedPartners.length"

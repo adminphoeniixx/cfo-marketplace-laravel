@@ -289,6 +289,8 @@ Route::middleware(['auth', 'verified', 'deny.vendor'])->prefix('admin')->name('a
         // Delivery partners live on the store settings screen.
         Route::post('settings/delivery-partners', [DeliveryPartnerController::class, 'store'])
             ->name('delivery-partners.store');
+        Route::put('settings/automatic-couriers', [DeliveryPartnerController::class, 'automatic'])
+            ->name('delivery-partners.automatic');
         Route::put('settings/delivery-partners/{partner}', [DeliveryPartnerController::class, 'update'])
             ->name('delivery-partners.update');
         Route::patch('settings/delivery-partners/{partner}/toggle', [DeliveryPartnerController::class, 'toggle'])

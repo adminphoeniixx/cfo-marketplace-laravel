@@ -176,7 +176,7 @@ class DelhiveryClient implements CourierClient
                     'data' => json_encode($payload, JSON_THROW_ON_ERROR),
                 ]);
         } catch (ConnectionException $e) {
-            throw new RuntimeException('Delhivery could not be reached: '.$e->getMessage());
+            throw new CourierUnreachable('Delhivery could not be reached: '.$e->getMessage());
         }
 
         $packages = (array) $response->json('packages', []);

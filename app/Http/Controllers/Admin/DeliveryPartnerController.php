@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Shipping\AutoCouriers;
 use App\Actions\Shipping\SchedulePickup;
 use App\Http\Controllers\Controller;
 use App\Models\DeliveryPartner;
 use App\Models\Order;
+use App\Models\Setting;
 use App\Services\Couriers\Couriers;
 use App\Services\Couriers\ExplainsPing;
 use Closure;
@@ -55,6 +57,33 @@ class DeliveryPartnerController extends Controller
         }
 
         return back()->with('success', 'Delivery partner updated.');
+    }
+
+    /**
+     * Who carries a parcel when the seller only says "packed".
+     *
+     * Only a courier that can book itself will do: naming one that cannot
+     * would turn every fulfilment into a parcel nobody booked.
+     */
+    public function automatic(Request $request): RedirectResponse
+    {
+        $bookable = function (string $attribute, mixed $value, Closure $fail): void {
+            if (Couriers::for(DeliveryPartner::find((int) $value)) === null) {
+                $fail('Pick a courier that is active and connected.');
+            }
+        };
+
+        $data = $request->validate([
+            'default' => ['nullable', 'required_with:backup', 'integer', $bookable],
+            'backup' => ['nullable', 'integer', 'different:default', $bookable],
+        ]);
+
+        Setting::put(AutoCouriers::DEFAULT, (string) ($data['default'] ?? ''), 'shipping');
+        Setting::put(AutoCouriers::BACKUP, (string) ($data['backup'] ?? ''), 'shipping');
+
+        return back()->with('success', empty($data['default'])
+            ? 'Automatic booking is off. A courier is picked on each order.'
+            : 'Packed orders will be booked automatically.');
     }
 
     /**

@@ -163,6 +163,8 @@ class OrderController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:0'],
             'tracking_number' => ['nullable', 'string', 'max:120'],
             'carrier' => ['nullable', 'string', 'max:80'],
+            // False when the parcel is being sent without our couriers.
+            'book_courier' => ['boolean'],
         ]);
 
         DB::transaction(function () use ($model, $data, $storeId, $request) {
@@ -214,9 +216,10 @@ class OrderController extends Controller
         // Outside the transaction on purpose: a courier refusing must not undo
         // a fulfilment that is otherwise fine, and a booking is not something
         // to hold a database lock open across.
-        app(BookShipment::class)->afterFulfilment($model->fresh(['items']));
+        $booking = app(BookShipment::class)->afterFulfilment($model->fresh(['items']), $request->boolean('book_courier', true));
 
-        return new OrderResource($this->findOwnedOrder($request, $order));
+        return (new OrderResource($this->findOwnedOrder($request, $order)))
+            ->additional(['booking' => $booking]);
     }
 
     /**

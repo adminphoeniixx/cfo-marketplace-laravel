@@ -15,6 +15,33 @@ with both.
 
 ---
 
+## 2026-12-21 — packed orders book their own courier
+
+### Added
+
+- **`booking` in the response of `POST /orders/{id}/fulfill`**, beside `data`:
+  `{ "level": "success|warning|error", "message": "…" }`. **What an app must
+  do:** show `message` after packing.
+- **`book_courier`** (boolean, default `true`) on the same call. Send `false`
+  when the seller is sending the parcel themselves.
+
+### Changed
+
+- **Breaking — fulfilling without a `carrier` can now book a real parcel.**
+  Before, it booked nothing. Once the marketplace sets a default courier, an
+  order whose every item is packed is booked with it, then with the backup.
+  **What an app must do:** hide the courier picker behind "I am sending this
+  myself", and send `book_courier: false` there.
+
+### Fixed
+
+- Booked parcels are now included in the morning pickup request (10:00 India
+  time). Fulfilled orders used to be skipped, so `pickup_scheduled_at` stayed
+  null.
+- A Shipway parcel nobody has scanned reads `booked`, not `in_transit`.
+
+---
+
 ## 2026-12-15 — the courier picker says which couriers book themselves
 
 ### Added

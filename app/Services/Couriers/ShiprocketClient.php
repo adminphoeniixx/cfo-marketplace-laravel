@@ -154,7 +154,7 @@ class ShiprocketClient implements CourierClient
         try {
             $created = $this->request()->post(self::BASE.'/orders/create/adhoc', $payload);
         } catch (ConnectionException $e) {
-            throw new RuntimeException('Shiprocket could not be reached: '.$e->getMessage());
+            throw new CourierUnreachable('Shiprocket could not be reached: '.$e->getMessage());
         }
 
         if ($created->failed()) {

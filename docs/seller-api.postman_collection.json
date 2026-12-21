@@ -2420,7 +2420,7 @@
                                 "fulfill"
                             ]
                         },
-                        "description": "Takes **order item ids**, not product ids. Another seller's item id is a `404` and nothing is written. The order-level status is recomputed from every line, so it can stay `partially_fulfilled` after you have packed all of yours.",
+                        "description": "Leave out `carrier` and `tracking_number` and, once every item is packed, the marketplace's default courier books a REAL parcel (then its backup). Send `book_courier: false` when the seller is sending it themselves. The response has `booking.level` and `booking.message` beside `data`. Takes **order item ids**, not product ids. Another seller's item id is a `404` and nothing is written. The order-level status is recomputed from every line, so it can stay `partially_fulfilled` after you have packed all of yours.",
                         "body": {
                             "mode": "raw",
                             "raw": "{\n  \"items\": [\n    {\n      \"id\": \"{{order_item_id}}\",\n      \"quantity\": 1\n    }\n  ],\n  \"tracking_number\": \"QA-TRK-0001\",\n  \"carrier\": \"Delhivery\"\n}",

@@ -280,7 +280,7 @@ class ShadowfaxClient implements CourierClient, ExplainsPing
         try {
             $response = $this->request()->post('/v3/clients/orders/', $payload);
         } catch (ConnectionException $e) {
-            throw new RuntimeException('Shadowfax could not be reached: '.$e->getMessage());
+            throw new CourierUnreachable('Shadowfax could not be reached: '.$e->getMessage());
         }
 
         $waybill = $response->json('data.awb_number');
@@ -309,7 +309,8 @@ class ShadowfaxClient implements CourierClient, ExplainsPing
             'why' => $why,
         ]);
 
-        throw new RuntimeException($why);
+        // A server error is not a no: the booking may have gone through.
+        throw $response->serverError() ? new CourierUnreachable($why) : new RuntimeException($why);
     }
 
     /**

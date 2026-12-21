@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Seller;
 
+use App\Actions\Shipping\AutoCouriers;
 use App\Actions\Shipping\BookShipment;
 use App\Actions\Shipping\FetchLabel;
 use App\Http\Controllers\Api\Seller\ScopesToStore;
@@ -119,6 +120,7 @@ class OrderController extends Controller
             // another seller is on this order — say so, rather than letting
             // the totals look like they do not add up.
             'sharedBasket' => $model->items->count() < $model->items()->count(),
+            'autoCouriers' => AutoCouriers::names(),
             'deliveryPartners' => DeliveryPartner::active()
                 ->orderBy('position')->orderBy('name')->pluck('name'),
             'trackingUrl' => DeliveryPartner::where('name', $model->carrier)->first()
@@ -141,6 +143,8 @@ class OrderController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:0'],
             'tracking_number' => ['nullable', 'string', 'max:120'],
             'carrier' => ['nullable', 'string', 'max:80'],
+            // False when the parcel is being sent without our couriers.
+            'book_courier' => ['boolean'],
         ]);
 
         DB::transaction(function () use ($model, $data, $storeId, $request) {
@@ -191,7 +195,7 @@ class OrderController extends Controller
         });
 
         // Same as the token API: outside the transaction, and never fatal.
-        $booking = app(BookShipment::class)->afterFulfilment($model->fresh(['items']));
+        $booking = app(BookShipment::class)->afterFulfilment($model->fresh(['items']), $request->boolean('book_courier', true));
 
         return back()->with($booking['level'], $booking['message']);
     }

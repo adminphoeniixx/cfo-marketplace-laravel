@@ -3,7 +3,10 @@
 namespace App\Actions\Shipping;
 
 use App\Models\Order;
+use App\Services\Couriers\CourierClient;
 use App\Services\Couriers\Couriers;
+use App\Services\Couriers\CourierUnreachable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
@@ -41,11 +44,25 @@ class BookShipment
         }
 
         try {
-            $waybill = $courier->createShipment($order->loadMissing('items'));
-        } catch (RuntimeException $e) {
+            return $this->attempt($courier, $order);
+        } catch (RuntimeException) {
             // Recorded rather than raised: the parcel still exists, the seller
             // can still hand it over, and an exception here would roll back a
             // fulfilment that has nothing wrong with it.
+            return null;
+        }
+    }
+
+    /**
+     * One booking with one courier, written on the timeline either way.
+     *
+     * @throws RuntimeException When the courier refuses or cannot be reached.
+     */
+    protected function attempt(CourierClient $courier, Order $order): string
+    {
+        try {
+            $waybill = $courier->createShipment($order->loadMissing('items'));
+        } catch (RuntimeException $e) {
             $order->recordEvent(
                 'shipment',
                 'Could not book with '.$order->carrier,
@@ -59,7 +76,7 @@ class BookShipment
                 'error' => $e->getMessage(),
             ]);
 
-            return null;
+            throw $e;
         }
 
         $order->forceFill(['tracking_number' => $waybill])->save();
@@ -79,15 +96,48 @@ class BookShipment
      * pressed the button — a parcel that was not booked must never look like
      * one that was.
      *
+     * With no carrier named, the marketplace's default courier takes it, then
+     * its backup.
+     *
+     * @param  bool  $book  False when the seller is sending it themselves.
      * @return array{level: 'success'|'warning'|'error', message: string}
      */
-    public function afterFulfilment(Order $order): array
+    public function afterFulfilment(Order $order, bool $book = true): array
     {
-        // Nothing packed is nothing to collect.
-        if ($order->fulfillment_status === 'unfulfilled' || ! $this->shouldBook($order)) {
-            return ['level' => 'success', 'message' => 'Fulfilment updated.'];
+        $done = ['level' => 'success', 'message' => 'Fulfilment updated.'];
+
+        // One booking at a time per order: a double tap, or two sellers on a
+        // shared basket finishing together, must not make two parcels.
+        $lock = Cache::lock("book-shipment:{$order->id}", 180);
+
+        if (! $lock->get()) {
+            return ['level' => 'warning', 'message' => 'Fulfilment updated. This parcel is already being booked; refresh in a minute.'];
         }
 
+        try {
+            $order = $order->fresh(['items']) ?? $order;
+
+            // Nothing packed is nothing to collect, and a parcel somebody is
+            // sending themselves is not ours to book, courier named or not.
+            if (! $book || $order->fulfillment_status === 'unfulfilled') {
+                return $done;
+            }
+
+            if (filled($order->carrier)) {
+                return $this->shouldBook($order) ? $this->bookNamed($order) : $done;
+            }
+
+            return $this->isOpen($order) ? $this->bookAutomatically($order) : $done;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @return array{level: 'success'|'warning'|'error', message: string}
+     */
+    protected function bookNamed(Order $order): array
+    {
         if (Couriers::forCarrier($order->carrier) === null) {
             return ['level' => 'warning', 'message' => "Fulfilment updated, but {$order->carrier} is not connected, so no parcel was booked. Book it with them and add the tracking number."];
         }
@@ -96,7 +146,87 @@ class BookShipment
 
         return $waybill === null
             ? ['level' => 'error', 'message' => "Fulfilment updated, but {$order->carrier} did not book the parcel. The reason is on the order timeline."]
-            : ['level' => 'success', 'message' => "Fulfilment updated and booked with {$order->carrier}. Tracking number: {$waybill}"];
+            : $this->booked($order, $waybill);
+    }
+
+    /**
+     * Offer the parcel to the default courier, then to the backup.
+     *
+     * Moves on only from a clear no. A courier that did not answer may have
+     * booked it, so the order keeps that courier's name and a retry goes back
+     * to the same one.
+     *
+     * @return array{level: 'success'|'warning'|'error', message: string}
+     */
+    protected function bookAutomatically(Order $order): array
+    {
+        $partners = AutoCouriers::get();
+
+        if ($partners->isEmpty()) {
+            return ['level' => 'success', 'message' => 'Fulfilment updated.'];
+        }
+
+        // One order is one parcel, so it waits for every line — including the
+        // other seller's on a shared basket.
+        if ($order->fulfillment_status !== 'fulfilled') {
+            return ['level' => 'success', 'message' => 'Fulfilment updated. The courier is booked once every item in the order is packed.'];
+        }
+
+        if ($order->status === 'pending') {
+            return ['level' => 'warning', 'message' => 'Fulfilment updated, but no courier was booked: this order is still pending. Confirm it first.'];
+        }
+
+        $pincode = trim((string) (((array) $order->shipping_address)['postcode'] ?? ''));
+        $terms = $order->isPayOnDelivery() && $order->payment_status !== 'paid' ? 'cod' : 'prepaid';
+
+        foreach ($partners as $partner) {
+            $courier = Couriers::for($partner);
+
+            if ($courier === null) {
+                continue;
+            }
+
+            // Null is "could not ask", which is no reason to skip: the booking
+            // itself will say.
+            $answer = $courier->serviceability($pincode);
+
+            if ($answer !== null && ! $answer[$terms]) {
+                $order->recordEvent(
+                    'shipment',
+                    $partner->name.' does not deliver here',
+                    "Pincode {$pincode}, ".($terms === 'cod' ? 'cash on delivery' : 'prepaid').'.',
+                    ['carrier' => $partner->name, 'source' => 'courier-api'],
+                );
+
+                continue;
+            }
+
+            $order->carrier = $partner->name;
+
+            try {
+                $waybill = $this->attempt($courier, $order);
+            } catch (CourierUnreachable) {
+                $order->save();
+
+                return ['level' => 'error', 'message' => "Fulfilment updated, but {$partner->name} did not answer. It may have booked the parcel, so no other courier was tried. Save again in a few minutes."];
+            } catch (RuntimeException) {
+                $order->carrier = null;
+
+                continue;
+            }
+
+            return $this->booked($order, $waybill);
+        }
+
+        return ['level' => 'error', 'message' => 'Fulfilment updated, but no courier booked the parcel ('.$partners->pluck('name')->implode(', ').'). The reasons are on the order timeline.'];
+    }
+
+    /**
+     * @return array{level: 'success', message: string}
+     */
+    protected function booked(Order $order, string $waybill): array
+    {
+        return ['level' => 'success', 'message' => "Fulfilment updated and booked with {$order->carrier}. Tracking number: {$waybill}"];
     }
 
     /**
@@ -108,8 +238,12 @@ class BookShipment
      */
     protected function shouldBook(Order $order): bool
     {
-        return filled($order->carrier)
-            && blank($order->tracking_number)
+        return filled($order->carrier) && $this->isOpen($order);
+    }
+
+    protected function isOpen(Order $order): bool
+    {
+        return blank($order->tracking_number)
             && ! in_array($order->status, ['cancelled', 'refunded'], true);
     }
 }
