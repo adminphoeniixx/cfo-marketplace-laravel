@@ -1097,6 +1097,11 @@ const submitNote = () =>
                     :error="fulfilForm.errors.tracking_number"
                 />
             </div>
+            <p class="text-xs text-[#8a8a8a]">
+                Leave the tracking number empty to book a real parcel with a
+                connected delivery partner. If you have already booked it, enter
+                its tracking number instead.
+            </p>
         </div>
         <template #footer>
             <PButton @click="showFulfil = false">Cancel</PButton>

@@ -1,0 +1,91 @@
+<?php
+
+use App\Models\DeliveryPartner;
+use App\Models\Order;
+use App\Models\User;
+use App\Models\Vendor;
+use Illuminate\Support\Facades\Http;
+
+/*
+| Fulfilling from the admin panel books the courier, exactly as it does when
+| the seller fulfils. It used to mark the order shipped and book nothing.
+*/
+
+beforeEach(function () {
+    Http::preventStrayRequests();
+    DeliveryPartner::where('name', 'Shipway')->delete();
+
+    DeliveryPartner::create([
+        'name' => 'Shipway',
+        'code' => 'shipway',
+        'driver' => 'shipway',
+        'credentials' => ['email' => 'ops@example.com', 'license_key' => 'sw-key', 'warehouse_id' => '6430'],
+        'is_active' => true,
+    ]);
+
+    $this->order = Order::factory()->create([
+        'status' => 'processing', 'payment_status' => 'paid',
+        'fulfillment_status' => 'unfulfilled', 'carrier' => null, 'tracking_number' => null,
+        'shipping_address' => [
+            'first_name' => 'Priya', 'address_line1' => '42 Beach Road', 'city' => 'Chennai',
+            'state' => 'Tamil Nadu', 'postcode' => '600090', 'phone' => '9876543210',
+        ],
+    ]);
+    $this->item = $this->order->items()->create([
+        'vendor_id' => Vendor::factory()->create(['status' => 'approved'])->id,
+        'name' => 'Silk saree', 'sku' => 'SKU-1', 'unit_price' => 1000, 'quantity' => 1, 'total' => 1000,
+    ]);
+
+    $this->fulfil = fn (array $data = [], int $quantity = 1) => $this
+        ->actingAs(User::factory()->create(['role' => 'admin']))
+        ->post("/admin/orders/{$this->order->id}/fulfill", [
+            'items' => [['id' => $this->item->id, 'quantity' => $quantity]],
+            'carrier' => 'Shipway',
+            ...$data,
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+});
+
+test('fulfilling from the admin panel books the courier once', function () {
+    Http::fake(['app.shipway.com/api/v2orders' => Http::response([
+        'success' => true, 'awb_response' => ['success' => true, 'AWB' => 'SW123'],
+    ], 201)]);
+
+    ($this->fulfil)();
+    ($this->fulfil)();
+
+    expect($this->order->fresh())->tracking_number->toBe('SW123')->status->toBe('shipped');
+    Http::assertSentCount(1);
+});
+
+test('a refusal keeps the fulfilment and tells the admin', function () {
+    Http::fake(['app.shipway.com/*' => Http::response(['success' => false, 'message' => 'No balance'])]);
+
+    ($this->fulfil)();
+
+    expect($this->order->fresh())->tracking_number->toBeNull()->fulfillment_status->toBe('fulfilled');
+    expect(session()->all())->toHaveKey('error');
+    expect($this->order->events()->where('type', 'shipment')->exists())->toBeTrue();
+});
+
+test('a typed waybill or nothing packed books nothing', function (array $data, int $quantity) {
+    Http::fake();
+
+    ($this->fulfil)($data, $quantity);
+
+    Http::assertNothingSent();
+})->with([
+    'typed waybill' => [['tracking_number' => 'HAND-1'], 1],
+    'nothing packed' => [[], 0],
+]);
+
+test('a partner that cannot book warns that no parcel was booked', function () {
+    Http::fake();
+    DeliveryPartner::where('name', 'Shipway')->update(['driver' => null]);
+
+    ($this->fulfil)();
+
+    expect(session()->all())->toHaveKey('warning');
+    Http::assertNothingSent();
+});
