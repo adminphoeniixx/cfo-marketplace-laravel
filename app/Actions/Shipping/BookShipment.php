@@ -75,6 +75,31 @@ class BookShipment
     }
 
     /**
+     * Book after a fulfilment, and put what happened into words for whoever
+     * pressed the button — a parcel that was not booked must never look like
+     * one that was.
+     *
+     * @return array{level: 'success'|'warning'|'error', message: string}
+     */
+    public function afterFulfilment(Order $order): array
+    {
+        // Nothing packed is nothing to collect.
+        if ($order->fulfillment_status === 'unfulfilled' || ! $this->shouldBook($order)) {
+            return ['level' => 'success', 'message' => 'Fulfilment updated.'];
+        }
+
+        if (Couriers::forCarrier($order->carrier) === null) {
+            return ['level' => 'warning', 'message' => "Fulfilment updated, but {$order->carrier} is not connected, so no parcel was booked. Book it with them and add the tracking number."];
+        }
+
+        $waybill = $this->handle($order);
+
+        return $waybill === null
+            ? ['level' => 'error', 'message' => "Fulfilment updated, but {$order->carrier} did not book the parcel. The reason is on the order timeline."]
+            : ['level' => 'success', 'message' => "Fulfilment updated and booked with {$order->carrier}. Tracking number: {$waybill}"];
+    }
+
+    /**
      * Only where there is something to book and nothing booked already.
      *
      * A waybill the seller typed in is left alone: they know something we do

@@ -191,9 +191,9 @@ class OrderController extends Controller
         });
 
         // Same as the token API: outside the transaction, and never fatal.
-        app(BookShipment::class)->handle($model->fresh(['items']));
+        $booking = app(BookShipment::class)->afterFulfilment($model->fresh(['items']));
 
-        return back()->with('success', 'Fulfilment updated.');
+        return back()->with($booking['level'], $booking['message']);
     }
 
     /**

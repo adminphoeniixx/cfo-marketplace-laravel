@@ -109,14 +109,7 @@ class DeliveryPartnerController extends Controller
      */
     public function pickup(Request $request, DeliveryPartner $partner, SchedulePickup $schedule): RedirectResponse
     {
-        $orders = Order::query()
-            ->whereRaw('lower(carrier) = ?', [mb_strtolower($partner->name)])
-            ->whereNotNull('tracking_number')
-            ->whereNull('pickup_scheduled_at')
-            ->where(fn ($query) => $query->whereNull('shipment_status')->orWhere('shipment_status', 'booked'))
-            ->whereNull('shipped_at')
-            ->whereNotIn('status', ['cancelled', 'refunded'])
-            ->get();
+        $orders = Order::query()->awaitingPickup($partner->name)->get();
 
         if ($orders->isEmpty()) {
             return back()->with('error', "Nothing is waiting for \"{$partner->name}\".");

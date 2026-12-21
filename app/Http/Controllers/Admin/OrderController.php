@@ -15,7 +15,6 @@ use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\Vendor;
 use App\Notifications\OrderStatusChanged;
-use App\Services\Couriers\Couriers;
 use App\Services\Notifier;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
@@ -345,28 +344,11 @@ class OrderController extends Controller
             );
         });
 
-        $order = $order->fresh(['items']);
-
-        // Nothing packed is nothing to collect, and a waybill already on the
-        // order means the parcel is booked or was handed over by hand.
-        if ($order->fulfillment_status === 'unfulfilled'
-            || blank($order->carrier)
-            || filled($order->tracking_number)
-            || in_array($order->status, ['cancelled', 'refunded'], true)) {
-            return back()->with('success', 'Fulfillment updated.');
-        }
-
-        if (Couriers::forCarrier($order->carrier) === null) {
-            return back()->with('warning', "Fulfillment updated, but {$order->carrier} is not connected, so no parcel was booked. Book it with them and add the tracking number.");
-        }
-
         // Outside the transaction, as in the seller panel: a courier refusing
         // must not undo the fulfilment, and a lock is not held across the call.
-        $waybill = app(BookShipment::class)->handle($order);
+        $booking = app(BookShipment::class)->afterFulfilment($order->fresh(['items']));
 
-        return $waybill === null
-            ? back()->with('error', "Fulfillment updated, but {$order->carrier} did not book the parcel. The reason is on the order timeline.")
-            : back()->with('success', "Fulfillment updated and booked with {$order->carrier}. Tracking number: {$waybill}");
+        return back()->with($booking['level'], $booking['message']);
     }
 
     public function addNote(Request $request, Order $order): RedirectResponse

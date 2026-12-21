@@ -42,23 +42,7 @@ class RequestPickups extends Command
         }
 
         foreach ($carriers as $carrier) {
-            $orders = Order::query()
-                ->whereRaw('lower(carrier) = ?', [mb_strtolower($carrier)])
-                ->whereNotNull('tracking_number')
-                // Not yet asked for. A parcel whose pickup was booked and then
-                // missed is the courier's problem to re-attempt, not a reason
-                // to book — and pay for — a second collection.
-                ->whereNull('pickup_scheduled_at')
-                /*
-                | Still on the seller's table. `booked` is what a courier calls
-                | a parcel it has manifested and not collected; a null status is
-                | one booked before the last sync had anything to say about it,
-                | and is the common case for anything packed this morning.
-                */
-                ->where(fn ($query) => $query->whereNull('shipment_status')->orWhere('shipment_status', 'booked'))
-                ->whereNull('shipped_at')
-                ->whereNotIn('status', ['cancelled', 'refunded'])
-                ->get();
+            $orders = Order::query()->awaitingPickup($carrier)->get();
 
             if ($orders->isEmpty()) {
                 $this->components->info("{$carrier}: nothing waiting.");

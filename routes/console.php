@@ -40,5 +40,6 @@ Schedule::command('shipments:sync')
 */
 Schedule::command('shipments:pickup')
     ->dailyAt('10:00')
+    ->timezone('Asia/Kolkata')
     ->withoutOverlapping()
     ->runInBackground();

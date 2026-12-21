@@ -6,6 +6,7 @@ use App\Observers\OrderObserver;
 use App\Services\Eta;
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -86,6 +87,37 @@ class Order extends Model
     public function items(): HasMany
     {
         return $this->hasMany(OrderItem::class);
+    }
+
+    /**
+     * Parcels this courier has booked and has not been asked to collect.
+     *
+     * `shipped_at` cannot say a parcel has left: fulfilling sets it at the
+     * packing table, moments before the booking. So an order fulfilled here
+     * counts when its waybill is one we booked ourselves, and recently — a
+     * waybill typed in by hand was arranged by whoever typed it, and an old
+     * one is not still sitting on the table.
+     *
+     * @param  Builder<Order>  $query
+     */
+    public function scopeAwaitingPickup(Builder $query, string $carrier): void
+    {
+        $query->whereRaw('lower(carrier) = ?', [mb_strtolower($carrier)])
+            ->whereNotNull('tracking_number')
+            // Not yet asked for. A parcel whose pickup was booked and then
+            // missed is the courier's problem to re-attempt, not a reason to
+            // book — and pay for — a second collection.
+            ->whereNull('pickup_scheduled_at')
+            // `booked` is manifested and not collected; null is one the sync
+            // has had nothing to say about yet.
+            ->where(fn (Builder $q) => $q->whereNull('shipment_status')->orWhere('shipment_status', 'booked'))
+            ->whereNotIn('status', ['cancelled', 'refunded', 'completed'])
+            ->where(fn (Builder $q) => $q
+                ->whereNull('shipped_at')
+                ->orWhereHas('events', fn (Builder $events) => $events
+                    ->where('type', 'shipment')
+                    ->where('order_events.created_at', '>=', now()->subDays(14))
+                    ->whereColumn('order_events.meta->waybill', 'orders.tracking_number')));
     }
 
     /**

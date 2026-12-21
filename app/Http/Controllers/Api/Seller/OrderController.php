@@ -214,7 +214,7 @@ class OrderController extends Controller
         // Outside the transaction on purpose: a courier refusing must not undo
         // a fulfilment that is otherwise fine, and a booking is not something
         // to hold a database lock open across.
-        app(BookShipment::class)->handle($model->fresh(['items']));
+        app(BookShipment::class)->afterFulfilment($model->fresh(['items']));
 
         return new OrderResource($this->findOwnedOrder($request, $order));
     }

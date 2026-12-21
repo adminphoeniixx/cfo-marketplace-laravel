@@ -337,8 +337,18 @@ class ShipwayClient implements CourierClient, ExplainsPing
         // The docs do not promise an order, so the newest is found, not assumed.
         $latest = collect($events)->sortByDesc(fn (array $e) => (string) ($e['timestamp'] ?? ''))->first() ?? [];
 
+        $status = self::normalise($code);
+
+        // A parcel nobody has scanned has not moved. Shipway answers INT, or a
+        // code of its own, for one booked a minute ago; believing it tells the
+        // shopper it is on the way and hides it from the pickup request.
+        // PKP is left alone: that one says the courier has it.
+        if ($status === 'in_transit' && $events === [] && mb_strtoupper(trim($code)) !== 'PKP') {
+            $status = 'booked';
+        }
+
         return [
-            'status' => self::normalise($code),
+            'status' => $status,
             'raw_status' => (string) ($shipment['current_status'] ?? $code),
             'location' => is_string($latest['location'] ?? null) ? $latest['location'] : null,
             'updated_at' => is_string($latest['timestamp'] ?? null) ? $latest['timestamp'] : null,

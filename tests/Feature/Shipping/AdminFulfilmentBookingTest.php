@@ -4,6 +4,7 @@ use App\Models\DeliveryPartner;
 use App\Models\Order;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Services\Couriers\Couriers;
 use Illuminate\Support\Facades\Http;
 
 /*
@@ -89,3 +90,46 @@ test('a partner that cannot book warns that no parcel was booked', function () {
     expect(session()->all())->toHaveKey('warning');
     Http::assertNothingSent();
 });
+
+test('a parcel fulfilled here is in the next pickup, and only once', function () {
+    Http::fake([
+        'app.shipway.com/api/v2orders' => Http::response([
+            'success' => true, 'awb_response' => ['success' => true, 'AWB' => 'SW123'],
+        ], 201),
+        'app.shipway.com/api/Createmanifest/' => Http::response(['status' => true, 'manifest ids' => 'M-1']),
+    ]);
+
+    ($this->fulfil)();
+    expect($this->order->fresh()->shipped_at)->not->toBeNull();
+
+    $this->artisan('shipments:pickup')->assertSuccessful();
+    $this->artisan('shipments:pickup')->assertSuccessful();
+
+    expect($this->order->fresh()->pickup_scheduled_at)->not->toBeNull();
+    Http::assertSentCount(2);
+});
+
+test('a shipped order whose waybill was typed by hand is not collected', function () {
+    Http::fake();
+    $this->order->update(['carrier' => 'Shipway', 'tracking_number' => 'HAND-1', 'status' => 'shipped', 'shipped_at' => now()]);
+
+    $this->artisan('shipments:pickup')->assertSuccessful();
+
+    Http::assertNothingSent();
+});
+
+test('an unscanned parcel stays booked however Shipway words it', function (string $code, array $history, string $expected) {
+    Http::fake(['app.shipway.com/api/tracking*' => Http::response([[
+        'awb' => 'SW123',
+        'tracking_details' => ['shipment_status' => $code, 'tracking_history' => $history],
+    ]])]);
+
+    $courier = Couriers::forCarrier('Shipway');
+
+    expect($courier->track('SW123')['status'])->toBe($expected);
+})->with([
+    'INT, no scans' => ['INT', [], 'booked'],
+    'unknown, no scans' => ['XYZ', [], 'booked'],
+    'picked up' => ['PKP', [], 'in_transit'],
+    'INT with a scan' => ['INT', [['status' => 'In Transit', 'timestamp' => '2026-12-21 10:00:00']], 'in_transit'],
+]);
