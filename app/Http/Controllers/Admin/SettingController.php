@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Actions\Shipping\AutoCouriers;
+use App\Actions\Shipping\AutoFulfil;
 use App\Console\Commands\RecordHeartbeat;
 use App\Http\Controllers\Controller;
 use App\Models\DeliveryPartner;
@@ -111,6 +112,7 @@ class SettingController extends Controller
             'autoCouriers' => [
                 'default' => (string) Setting::read(AutoCouriers::DEFAULT, ''),
                 'backup' => (string) Setting::read(AutoCouriers::BACKUP, ''),
+                'fulfil' => AutoFulfil::isOn(),
             ],
             // Couriers sitting on orders that are not in the managed list.
             'unlistedPartners' => $shipments->keys()->diff($partners->pluck('name'))->values(),

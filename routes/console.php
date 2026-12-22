@@ -28,6 +28,14 @@ Schedule::command('shipments:sync')
     ->runInBackground();
 
 /*
+| Confirmed orders fulfil themselves, when admin has switched that on.
+*/
+Schedule::command('orders:auto-fulfil')
+    ->everyFiveMinutes()
+    ->withoutOverlapping()
+    ->runInBackground();
+
+/*
 | A van, once a morning.
 |
 | Booking a waybill is not a pickup: both providers will manifest a parcel,

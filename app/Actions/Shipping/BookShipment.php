@@ -2,11 +2,14 @@
 
 namespace App\Actions\Shipping;
 
+use App\Models\DeliveryPartner;
 use App\Models\Order;
 use App\Services\Couriers\CourierClient;
 use App\Services\Couriers\Couriers;
 use App\Services\Couriers\CourierUnreachable;
 use App\Services\Couriers\LinksItsParcels;
+use Closure;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -182,6 +185,42 @@ class BookShipment
             return ['level' => 'warning', 'message' => 'Fulfilment updated, but no courier was booked: this order is still pending. Confirm it first.'];
         }
 
+        return $this->offer($order, $partners);
+    }
+
+    /**
+     * Book a parcel nobody has packed yet, for automatic fulfilment.
+     *
+     * @param  Closure(Order): bool  $stillDue  Asked again under the lock: the
+     *                                          order may have been packed or cancelled since it was listed.
+     * @return array{level: 'success'|'warning'|'error', message: string}|null Null when nothing was tried.
+     */
+    public function beforePacking(Order $order, Closure $stillDue): ?array
+    {
+        $lock = Cache::lock("book-shipment:{$order->id}", 180);
+
+        if (! $lock->get()) {
+            return null;
+        }
+
+        try {
+            $order = $order->fresh(['items']) ?? $order;
+            $partners = AutoCouriers::get();
+
+            return $partners->isEmpty() || ! $this->isOpen($order) || ! $stillDue($order)
+                ? null
+                : $this->offer($order, $partners);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @param  Collection<int, DeliveryPartner>  $partners
+     * @return array{level: 'success'|'warning'|'error', message: string}
+     */
+    protected function offer(Order $order, Collection $partners): array
+    {
         $pincode = trim((string) (((array) $order->shipping_address)['postcode'] ?? ''));
         $terms = $order->isPayOnDelivery() && $order->payment_status !== 'paid' ? 'cod' : 'prepaid';
 

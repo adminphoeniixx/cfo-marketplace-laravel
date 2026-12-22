@@ -4,6 +4,7 @@ One file per day's change. Each file says what changed, who has to act, and what
 
 | Date | What | Who acts |
 |---|---|---|
+| [22 Dec 2026](2026-12-22.md) | New app orders can fulfil themselves and book their courier; a switch in admin, off by default | Admin |
 | [21 Dec 2026](2026-12-21.md) | Packed orders book the default courier, then the backup; `booking` and `book_courier` on fulfil; admin fulfilment books too; morning pickup fixed | Seller app (breaking), admin |
 | [18 Dec 2026](2026-12-18.md) | Call and WhatsApp number beside each category: `contact` on every category; `/home` categories carry `children`. Shipway connectable as a courier | Customer app, admin |
 | [15 Dec 2026](2026-12-15.md) | Shadowfax connected through its API; `books_automatically` on `GET /delivery-partners` so the seller app knows when to leave the tracking number empty | Seller app (small), admin |

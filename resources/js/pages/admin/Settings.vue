@@ -34,7 +34,7 @@ const props = defineProps<{
     settings: Record<string, string>;
     deliveryPartners: DeliveryPartner[];
     unlistedPartners: string[];
-    autoCouriers: { default: string; backup: string };
+    autoCouriers: { default: string; backup: string; fulfil: boolean };
     courierDrivers: Record<
         string,
         {
@@ -391,6 +391,12 @@ const destroyPartner = (partner: DeliveryPartner) =>
                                 :error="autoForm.errors.backup"
                             />
                         </div>
+                        <PCheckbox
+                            v-model="autoForm.fulfil"
+                            :disabled="!autoForm.default"
+                            label="Fulfil new orders automatically"
+                            help-text="About 30 minutes after an app order is confirmed (cash on delivery, or paid online), a real parcel is booked and the order is marked shipped. The customer can no longer cancel it in the app. Orders placed before you switch this on are not touched."
+                        />
                         <PButton
                             type="submit"
                             size="slim"

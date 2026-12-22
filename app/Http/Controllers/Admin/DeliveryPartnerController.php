@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Actions\Shipping\AutoCouriers;
+use App\Actions\Shipping\AutoFulfil;
 use App\Actions\Shipping\SchedulePickup;
 use App\Http\Controllers\Controller;
 use App\Models\DeliveryPartner;
@@ -76,14 +77,20 @@ class DeliveryPartnerController extends Controller
         $data = $request->validate([
             'default' => ['nullable', 'required_with:backup', 'integer', $bookable],
             'backup' => ['nullable', 'integer', 'different:default', $bookable],
+            'fulfil' => ['boolean'],
         ]);
 
         Setting::put(AutoCouriers::DEFAULT, (string) ($data['default'] ?? ''), 'shipping');
         Setting::put(AutoCouriers::BACKUP, (string) ($data['backup'] ?? ''), 'shipping');
 
+        // Left alone when not sent, and off whenever there is nobody to book.
+        AutoFulfil::turn(! empty($data['default']) && $request->boolean('fulfil', AutoFulfil::isOn()));
+
         return back()->with('success', empty($data['default'])
             ? 'Automatic booking is off. A courier is picked on each order.'
-            : 'Packed orders will be booked automatically.');
+            : (AutoFulfil::isOn()
+                ? 'New orders will be fulfilled and booked automatically.'
+                : 'Packed orders will be booked automatically.'));
     }
 
     /**
